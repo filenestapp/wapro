@@ -78,6 +78,20 @@ export async function isBeingSent(id: string): Promise<boolean> {
   return Boolean((await navigator.locks.query()).held?.some(lock => lock.name === name));
 }
 
+const INTERRUPTED = 'Browser refresh or page reload interrupted sending';
+
+/** Pauses what this panel sends, and what nobody sends any more. For the end of its work with the open database. */
+export async function pauseRunningCampaigns(): Promise<void> {
+  const running = await getCurrentDatabase().campaigns.filter(({ status, runId }) => status === 'running' && Boolean(runId)).toArray();
+  for (const { id } of running) {
+    // Another tab of the same account goes on.
+    if (!id || (!sending.has(lockName(id)) && await isBeingSent(id))) continue;
+    await campaignService.change(id, row => row.status === 'running'
+      ? { status: 'paused', pausedAt: new Date(), failureReason: INTERRUPTED, contactResults: row.contactResults, ...countResults(row) }
+      : null);
+  }
+}
+
 /**
  * Pauses a campaign whose panel was closed while it was sent. Returns null if it is still being sent, or was not
  * running, or is sent by another device: pausing it here would replace the newer results of that device in the cloud.
@@ -89,7 +103,7 @@ export async function pauseInterrupted(id: string): Promise<DbCampaign | null> {
     if (row.status !== 'running' || !row.runId) return null;
     paused = true;
     return {
-      status: 'paused', pausedAt: new Date(), failureReason: 'Browser refresh or page reload interrupted sending',
+      status: 'paused', pausedAt: new Date(), failureReason: INTERRUPTED,
       contactResults: row.contactResults, ...countResults(row),
     };
   });

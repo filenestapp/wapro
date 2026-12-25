@@ -80,7 +80,6 @@ describe('commercial startup during an API outage', () => {
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer access-fixture');
     expect(token()).toBe('bound-fixture');
-    expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
     await tick();
@@ -186,16 +185,15 @@ describe('commercial startup during an API outage', () => {
     expect(manager.getState()).toMatchObject({ authStatus: 'online', networkStatus: 'online' });
     expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-    expect(manager.needsRestartForSync()).toBe(false);
   });
 
   it.each([
-    ['a sign-out', () => authService.logout()],
+    ['a sign-out', async () => authService.logout()],
     ['another account', () => (authService as any)._applyIfCurrent({ token: 'other', user: { id: 99 }, tenant, permissions: {} })],
   ])('does not go online after the question with %s', async (_, change) => {
     fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED', seatsUsed: 2 }, { status: 409 }));
     await appStartupManager.initialize(seat);
-    change();
+    await change();
     window.dispatchEvent(new Event('online'));
     await tick();
     expect(manager.getState().authStatus).toBe('offline');
@@ -278,7 +276,6 @@ describe('commercial startup during an API outage', () => {
       await yes();
       await yes();
       expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-      expect(manager.needsRestartForSync()).toBe(false);
     });
 
     it('forgets the question when the panel closes', async () => {
@@ -437,7 +434,6 @@ describe('commercial startup during an API outage', () => {
         expect(authService.isNumberConfirmed()).toBe(true);
         expect(manager.getState().authStatus).toBe('online');
         expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
-        expect(manager.needsRestartForSync()).toBe(false);
       });
 
       it('stops while the question is open', async () => {
@@ -695,6 +691,7 @@ describe('commercial startup during an API outage', () => {
     let finish!: (value: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const startup = appStartupManager.initialize(seat);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     authService.logout();
     finish(http(200, { refreshRequired: true, token: 'stale', expiresAt: 2_000_000_000 }));
     await startup;
@@ -708,6 +705,7 @@ describe('commercial startup during an API outage', () => {
     let finish!: (value: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const startup = appStartupManager.initialize(seat);
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalled());
     manager.cleanupStartupListeners();
     finish(bound());
     await startup;

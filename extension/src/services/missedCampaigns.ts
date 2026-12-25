@@ -1,9 +1,10 @@
+import { LEFT_AT_KEY } from './account';
 import { getCurrentDatabase } from '../utils/database';
 import { debugLogger } from '../utils/debug';
 import { getCover } from './access';
 import { campaignService } from './campaignService';
+import { lacksFiles } from './campaignMedia';
 import { SCHEDULE_MISSED } from './campaignResults';
-import { LEFT_AT_KEY } from './lastAccount';
 
 // A campaign that is less late than this is sent.
 const LATE_MS = 3 * 60 * 60_000;
@@ -32,6 +33,8 @@ export async function pauseMissedCampaigns(now = Date.now()): Promise<void> {
     const latest = await campaignService.get(id);
     if (getCover()) return;
     if (latest?.status !== 'scheduled' || !missed(latest.scheduledAt)) continue;
+    // The device that has the files sends it.
+    if (lacksFiles(latest)) continue;
     await campaignService.update(id, { status: 'paused', pausedAt: new Date(), failureReason: SCHEDULE_MISSED });
   }
   // Only now, so a panel that closes in between does the rest at the next start. Not when it has stopped again.

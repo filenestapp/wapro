@@ -6,6 +6,10 @@ import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import UpgradeModal from '../../src/components/billing/UpgradeModal';
+import { setConnection, setCover } from '../../src/services/access';
+import * as accountDatabase from '../../src/services/accountDatabase';
+import * as currentAccountModule from '../../src/services/currentAccount';
+import * as accountSwitch from '../../src/services/accountSwitch';
 import { authService } from '../../src/services/authService';
 import { PLAN_READ_WAIT_MS, billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
@@ -109,6 +113,115 @@ describe('AuthModal post-sign-in checkout continuation', () => {
     } finally {
       window.removeEventListener('auth:dialog-signed-in', signedIn);
     }
+  });
+
+  describe('when the panel is loaded again for the account', () => {
+    let steps;
+    beforeEach(() => {
+      steps = [];
+      vi.spyOn(accountSwitch, 'switchAccount').mockImplementation(async () => { steps.push('reload'); });
+      vi.spyOn(window, 'open').mockImplementation(() => { steps.push('payment page'); return null; });
+      vi.spyOn(billingService, 'createCheckoutSession').mockResolvedValue('https://checkout.stripe.com/c/pay/cs_1');
+      authService.bindWhatsApp.mockImplementation(async () => { setCover('SWITCHING'); return {}; });
+    });
+    afterEach(() => setCover(null));
+    const signIn = async (pendingUpgrade) => {
+      const signedIn = vi.fn();
+      window.addEventListener('auth:dialog-signed-in', signedIn, { once: true });
+      renderBillingModals();
+      dispatchEvent('billing:open-auth', { mode: 'login', pendingUpgrade });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+      return () => {
+        window.removeEventListener('auth:dialog-signed-in', signedIn);
+        expect(signedIn).not.toHaveBeenCalled();
+      };
+    };
+
+    it('opens the payment page first', async () => {
+      signInSucceeds('login');
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['payment page', 'reload']));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      nobodyGoesOn();
+    });
+
+    it('says afterwards that the payment page did not open, once and only to the account', async () => {
+      signInSucceeds('login');
+      billingService.createCheckoutSession.mockRejectedValue(new Error('down'));
+      vi.spyOn(currentAccountModule, 'currentAccount').mockReturnValue('7:2');
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['reload']));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      nobodyGoesOn();
+      const start = async () => {
+        cleanup();
+        setCover(null);
+        setConnection('none');
+        renderBillingModals();
+        act(() => setConnection('connected'));
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+        return screen.queryByRole('dialog');
+      };
+      const kept = sessionStorage.getItem('wapro_upgrade_after_reload');
+      const dialog = await start();
+      expect(within(dialog).getByRole('radio', { name: /Yearly/ })).toBeChecked();
+      expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+      expect(await start()).toBeNull();
+      // Signed out, or paid with a newer sign-in.
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      authenticated = false;
+      act(() => window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: {} })));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      billingService.createCheckoutSession.mockResolvedValue('https://checkout.stripe.com/c/pay/cs_1');
+      cleanup();
+      setConnection('none');
+      steps = [];
+      await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['payment page', 'reload']));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      currentAccountModule.currentAccount.mockReturnValue('7:3');
+      expect(await start()).toBeNull();
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+      setConnection('none');
+    });
+
+    it('keeps nothing for a sign-in that has ended meanwhile', async () => {
+      signInSucceeds('login');
+      billingService.createCheckoutSession.mockImplementation(async () => { authenticated = false; throw new Error('down'); });
+      await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['reload']));
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+    });
+
+    it('waits until the notice about the payment is closed', async () => {
+      signInSucceeds('login', { planCode: 'pro', effectivePlanCode: 'pro', status: 'active' });
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      expect(await screen.findByText(/already/i)).toBeInTheDocument();
+      expect(steps).toEqual([]);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(steps).toEqual(['reload']);
+      nobodyGoesOn();
+    });
+  });
+
+  it('says that the content made before will belong to the first account', async () => {
+    const waits = vi.spyOn(accountDatabase, 'readOwner').mockResolvedValue(undefined);
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', { mode: 'login' });
+    expect(await screen.findByText(translations.en.authContentBefore)).toBeInTheDocument();
+    cleanup();
+    renderBillingModals();
+    dispatchEvent('billing:open-auth', { mode: 'login' });
+    await screen.findByText(translations.en.authContentBefore);
+    // Another tab has connected the first account meanwhile.
+    waits.mockResolvedValue('7:1');
+    await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key: 'x' })); });
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
+    expect(screen.queryByText(translations.en.authContentBefore)).not.toBeInTheDocument();
   });
 
   it('opens no payment page while the plan of the account is unknown', async () => {

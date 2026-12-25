@@ -125,11 +125,6 @@ const SyncTimeManager = () => {
       if (newState && !(await ensureCloudSyncPlan())) return;
       await setCloudSyncEnabled(newState);
       setCloudSyncEnabledState(newState);
-      // Signed in after this panel started as a guest: sync starts after a restart.
-      if (newState && appStartupManager.needsRestartForSync()) {
-        showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
-        return;
-      }
 
       // Notify user about the change
       if (!newState) {
@@ -199,10 +194,6 @@ const SyncTimeManager = () => {
       openSignInPrompt('authRequiredCloudSync');
       return;
     }
-    if (appStartupManager.needsRestartForSync()) {
-      showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
-      return;
-    }
     setSyncing(true);
 
     try {
@@ -251,10 +242,6 @@ const SyncTimeManager = () => {
     if (!canRunModuleFullSync(module) || syncingModules[module.key]) return;
     if (!authService.isAuthenticated()) {
       openSignInPrompt('authRequiredCloudSync');
-      return;
-    }
-    if (appStartupManager.needsRestartForSync()) {
-      showError(t('info') || 'Info', t('cloudSyncRestartRequired'));
       return;
     }
 

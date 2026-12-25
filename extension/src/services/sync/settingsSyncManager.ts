@@ -4,7 +4,7 @@ import { debugLogger } from '../../utils/debug';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { watchDeletions } from './deletedHere';
-import { LAST_ACCOUNT_KEY, LEFT_AT_KEY } from '../lastAccount';
+import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY } from '../account';
 
 export interface SettingsSyncResult extends ModuleSyncResult {
   uploaded: number;
@@ -22,7 +22,9 @@ const LOCAL_ONLY_SETTING_KEYS = new Set([
   'blockedContactsRead',
   'blockedContactsTextRemoved',
   'cloudSyncEnabled',
+  DATABASE_OWNER_KEY,
   LAST_ACCOUNT_KEY,
+  STARTED_EMPTY_KEY,
   LEFT_AT_KEY,
   'cloudContactsLastSync',
   'cloudContactsLeftOut',
@@ -87,7 +89,8 @@ function isBootstrapDefault(setting: DbSetting): boolean {
 
 /**
  * Build a deterministic plan for synchronizing user settings.
- * Server settings win over database bootstrap defaults; otherwise the newest
+ * Server settings win over database bootstrap defaults and over what was copied from another account, which is never
+ * uploaded; otherwise the newest
  * valid timestamp wins. A timestamp tie is resolved in favor of the server.
  */
 export function planSettingsSync(
@@ -118,7 +121,7 @@ export function planSettingsSync(
 
     conflicts += 1;
 
-    if (isBootstrapDefault(local)) {
+    if (local.copied || isBootstrapDefault(local)) {
       toDownload.push(remote);
       continue;
     }
@@ -134,7 +137,7 @@ export function planSettingsSync(
   }
 
   for (const local of localByKey.values()) {
-    if (!remoteByKey.has(local.key)) {
+    if (!local.copied && !remoteByKey.has(local.key)) {
       toUpload.push(local);
     }
   }

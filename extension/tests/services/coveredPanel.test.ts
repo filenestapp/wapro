@@ -7,7 +7,7 @@ import { authService } from '../../src/services/authService';
 import { captureBulkSession, captureWorkflowSession } from '../../src/services/bulkDispatchSession';
 import { campaignService } from '../../src/services/campaignService';
 import { SCHEDULE_MISSED } from '../../src/services/campaignResults';
-import { LEFT_AT_KEY } from '../../src/services/lastAccount';
+import { LEFT_AT_KEY } from '../../src/services/account';
 import { noteLeft, pauseMissedCampaigns } from '../../src/services/missedCampaigns';
 import { sendReady, watchCover } from '../../src/services/panelReady';
 import { settingService } from '../../src/services/settingService';
@@ -133,6 +133,21 @@ describe('what the WhatsApp page is told', () => {
     }
   });
 
+  it('is not told again by a panel that has stopped watching', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    setCover('SEAT_DISABLED');
+    const stop = watchCover(() => permissions, () => true, vi.fn());
+    try {
+      vi.spyOn(settingService, 'getSetting').mockRejectedValue(new Error('closed'));
+      setCover(null);
+      await vi.waitFor(() => expect(vi.getTimerCount()).toBe(1));
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('leaves the first message to the start', async () => {
     setCover('SEAT_DISABLED');
     const stop = watchCover(() => permissions, () => false, vi.fn());
@@ -195,6 +210,16 @@ describe('campaigns whose time passed while the panel was covered', () => {
     await add('later', 10);
     await pauseMissedCampaigns(now);
     expect((await states()).later).toBe('scheduled');
+  });
+
+  it('stay as they are when another device has their files, or without a time', async () => {
+    await noteLeft(new Date(now - 72 * HOUR));
+    await add('files elsewhere', 5);
+    await db.campaigns.update('files elsewhere', { messageMedia: [{ name: 'a.png' }] } as any);
+    await add('no time', 5);
+    await db.campaigns.update('no time', { scheduledAt: undefined });
+    await pauseMissedCampaigns(now);
+    expect(await states()).toEqual({ 'files elsewhere': 'scheduled', 'no time': 'scheduled' });
   });
 
   it('count from the first moment of the stop', async () => {

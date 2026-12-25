@@ -10,7 +10,7 @@ const { chromium } = createRequire(import.meta.url)('playwright');
 // What a stub does not name comes from the real module, so a new export does not break this script.
 const stubs = {
   'services/settingService': 'export const settingService = {getSetting: async key => window.settings[key]};',
-  'utils/database': 'export const getCurrentDatabase = () => ({}), getDatabaseForUser = () => null, db = {}, dbUtils = {};',
+  'utils/database': 'export const getCurrentDatabase = () => ({}), getDatabaseForUser = () => null, initializeDatabase = async () => {}, closeUserDatabase = async () => {}, db = {}, dbUtils = {};',
   'utils/functions': 'export * from "real"; export const GetTodoBadgeCount = async () => ({});',
   'utils/common': 'export * from "real"; export const loadVersionInfo = async () => ({});',
   'services/whatsapp': 'export const whatsappService = {getCurrentUser: async () => ({id:"seat@c.us"}), sendToContent() {}}; export default whatsappService;',

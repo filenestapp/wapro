@@ -77,6 +77,7 @@ export const createSettingOps = ({ db, log }: Deps) => ({
             await db.settings.update(setting.key, {
               value: setting.value,
               updatedAt,
+              copied: undefined,
             });
             updatedIds.push(setting.key);
           } else {

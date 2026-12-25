@@ -2,7 +2,8 @@ import { callbackHold, validTime } from '../../content/utils/smartFollowUp'
 import { confirmedTime, flagsKey } from './smartFollowUpTime'
 import type { ChatRef, FollowUp, ScanRequest, ScanResult } from '../../content/services/smartFollowUp'
 import type { DbTodo } from '../types/whatsapp'
-import { getCurrentDatabase, getDatabaseForUser } from '../utils/database'
+import { isDatabaseOf } from './accountDatabase'
+import { getCurrentDatabase } from '../utils/database'
 import { isDesktopPanelRuntime } from '../utils/desktopPanelBridge'
 import { apiClient } from './apiClient'
 import { authService } from './authService'
@@ -80,7 +81,7 @@ async function ensureReplyAllowed(scope: Scope, item: FollowUp) {
     if (link?.task && link.kind === 'callback') {
       if (link.supersededAt && link.chatId === item.chatId) throw new Error('confirmTime')
       const db = getCurrentDatabase()
-      if (db !== getDatabaseForUser(scope.owner)) throw new Error('account')
+      if (!isDatabaseOf(scope.owner)) throw new Error('account')
       const tasks = await todoService.list()
       if (db !== getCurrentDatabase()) throw new Error('account')
       confirmation = confirmedTime(item, tasks.find(t => t.id === link.task), link)
@@ -143,7 +144,7 @@ async function locked<T>(scope: Scope, chatId: string, write: () => Promise<T>):
 function accountDatabase(scope: Scope) {
   ensure(scope)
   const db = getCurrentDatabase()
-  if (db !== getDatabaseForUser(scope.owner)) throw new Error('account')
+  if (!isDatabaseOf(scope.owner)) throw new Error('account')
   return db
 }
 

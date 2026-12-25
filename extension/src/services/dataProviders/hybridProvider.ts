@@ -10,8 +10,7 @@ import { flowState, pluginState, templateState, watchChoices } from '../sync/sha
 import { isCloudSyncEnabled, isCloudSyncTurnedOn } from '../syncTimeManager';
 import { isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { todoSyncManager } from '../sync/todoSyncManager';
-import { currentAccount, currentUser, isAccount, userOfAccount } from '../currentAccount';
-import { lastAccount, rememberAccount } from '../lastAccount';
+import { changingAccount, currentAccount } from '../currentAccount';
 import { getCurrentDatabase } from '../../utils/database';
 import { personFields } from '../../utils/database/hooks';
 import { changeStarts, changeWaits, deletionStarts, noteDeletedHere, watchDeletion } from '../sync/deletedHere';
@@ -26,14 +25,8 @@ interface SendOptions {
   /** What waits until Cloud Sync is on or in the plan again. Without it the change stays on this device only. */
   whenOff?: any;
 }
-const presentOwner = () => ({ account: currentAccount(), database: getCurrentDatabase() });
-/** Edits of a contact that are made while signed out wait for the one who was signed in. */
-const ownerOfEdit = async () => {
-  const owner = presentOwner();
-  if (!isAccount(owner.account)) return { ...owner, account: await lastAccount() ?? owner.account };
-  void rememberAccount();
-  return owner;
-};
+/** What is changed while signed out waits for the account of the database. */
+const presentOwner = () => ({ account: changingAccount(), database: getCurrentDatabase() });
 
 /**
  * 混合数据提供者 - 实现本地优先，远程同步的策略
@@ -127,8 +120,8 @@ export class HybridDataProvider implements DataProvider {
     options?: SendOptions
   ): Promise<void> {
     // At once, or a sync that runs already could add the record again.
-    const deletionEnds = operationType === 'delete' ? deletionStarts(currentAccount(), entityType, entityId) : undefined;
-    if (operationType === 'delete') noteDeletedHere(options?.owner?.account ?? currentAccount(), entityType, entityId);
+    const deletionEnds = operationType === 'delete' ? deletionStarts(changingAccount(), entityType, entityId) : undefined;
+    if (operationType === 'delete') noteDeletedHere(options?.owner?.account ?? changingAccount(), entityType, entityId);
     try {
       await this.sendOrQueue(operation, operationType, entityType, entityId, payload, options);
     } finally {
@@ -181,9 +174,7 @@ export class HybridDataProvider implements DataProvider {
     const changed = owner.account !== currentAccount() || owner.database !== getCurrentDatabase();
     if (changed || !this.maySendNow()) {
       // 离线或禁用同步时，将操作加入队列（包含payload用于恢复）
-      // The contact here can change before the change is sent.
-      const rest = changed && entityType === 'contact' && operationType !== 'delete' ? { ...payload, own: true } : payload;
-      await wait(changed ? 'The account changed' : 'Offline or sync disabled', false, rest);
+      await wait(changed ? 'The account changed' : 'Offline or sync disabled');
       return;
     }
     if (behindOlder) {
@@ -252,7 +243,7 @@ export class HybridDataProvider implements DataProvider {
     },
 
     create: async (contact: any) => {
-      const owner = await ownerOfEdit();
+      const owner = presentOwner();
       const ends = changeStarts(owner.account, 'contact', contact.id);
       try {
         const result = await localDataProvider.contacts.create(contact);
@@ -274,10 +265,9 @@ export class HybridDataProvider implements DataProvider {
 
     update: async (id: string, payload: any, contactInfo?: WAContact, { keepDeleted }: ContactUpdateOptions = {}): Promise<any> => {
       const still = sameAccount();
-      const owner = await ownerOfEdit();
+      const owner = presentOwner();
       const ends = changeStarts(owner.account, 'contact', id);
       try {
-        await syncQueue.keepWaitingValues(id, owner.account);
         const before = await localDataProvider.contacts.get(id);
         still();
         const former = { version: before?.version ?? 0, customTags: before?.customData?.customTags ?? [] };
@@ -306,8 +296,7 @@ export class HybridDataProvider implements DataProvider {
       if(!existing) {
         return;
       }
-      const owner = await ownerOfEdit();
-      await syncQueue.keepWaitingValues(id, owner.account);
+      const owner = presentOwner();
       await localDataProvider.contacts.delete(id);
 
       // 异步同步到远程
@@ -518,28 +507,24 @@ export class HybridDataProvider implements DataProvider {
     delete: async (id: string) => {
       const ended = noteDeletion(id);
       // The account can change during the check.
-      const signedIn = currentUser();
-      const database = getCurrentDatabase();
+      const { account, database } = presentOwner();
+      const isSignedIn = () => currentAccount() === account;
       try {
         const mayWrite = await this.mayWrite('delete', 'todo', id);
-        const owner = ownerOf(await database.todos.get(id));
-        const user = owner ? userOfAccount(owner) : signedIn;
-        // Signed out, without Cloud Sync, or a to-do of another user on this number.
-        const later = !mayWrite || user !== signedIn;
-        if (later && !owner) {
+        if (!(mayWrite && isSignedIn()) && !ownerOf(await database.todos.get(id))) {
           // The cloud never had it.
           await localDataProvider.todos.delete(id);
           return;
         }
         // Kept until the cloud confirms it, also when the panel closes now.
         const queueId = authService.generateUniqueId('syncQueue');
-        const operation = () => todoSyncManager.sendDeletion(id, user);
+        const operation = () => todoSyncManager.sendDeletion(id);
         await syncQueue.addToQueue(
-          { id: queueId, database, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: syncQueue.nextTimestamp() },
-          { id, user }
+          { id: queueId, account, database, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: syncQueue.nextTimestamp() },
+          { id }
         );
         await localDataProvider.todos.delete(id);
-        if (later || !this.maySendNow()) return;
+        if (!mayWrite || !isSignedIn() || !this.maySendNow()) return;
         try {
           await operation();
         } catch (error) {

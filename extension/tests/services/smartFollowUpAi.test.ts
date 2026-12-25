@@ -6,7 +6,8 @@ import { todoService } from '../../src/services/todoService'
 import whatsapp from '../../src/services/whatsapp'
 
 const env = vi.hoisted(() => ({ generation: 1, create: true, signedIn: true, desktop: false, read: { status: 'clear' } as any }))
-vi.mock('../../src/utils/database', () => ({ getCurrentDatabase: () => env, getDatabaseForUser: () => env }))
+vi.mock('../../src/utils/database', () => ({ getCurrentDatabase: () => env }))
+vi.mock('../../src/services/accountDatabase', () => ({ isDatabaseOf: () => true }))
 vi.mock('../../src/services/apiClient', () => ({ apiClient: { request: vi.fn() } }))
 vi.mock('../../src/services/whatsapp', () => ({ default: {
   getConnectionInfo: () => ({ ready: true, user: { id: '1@c.us' } }), sendToContent: vi.fn(),

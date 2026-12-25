@@ -3,7 +3,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { apiClient } from '../../src/services/apiClient';
 import { authService } from '../../src/services/authService';
 import { billingService } from '../../src/services/billingService';
-import { rememberAccount } from '../../src/services/lastAccount';
+import { setOwner } from '../../src/services/accountDatabase';
 import { contactService } from '../../src/services/contactService';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
@@ -37,7 +37,9 @@ const sync = async () => {
   await contactSyncManager.performSync();
 };
 
-const devices = ['second@c.us', 'first@c.us'];
+/** On the first device, for the other workspace. */
+const OTHER = 'first@c.us-20-1';
+const devices = [OTHER, 'second@c.us', 'first@c.us'];
 let tests = 0;
 
 beforeEach(async () => {
@@ -62,6 +64,7 @@ beforeEach(async () => {
     await initializeDatabase(device, { skipDefaults: true });
     invalidateContactCache();
     await Promise.all([db.contacts.clear(), db.settings.clear()]);
+    await setOwner(device === OTHER ? '20:1' : '10:1');
     await syncQueue.clearQueue();
     await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
   }
@@ -186,8 +189,7 @@ describe('changes on a device and in the portal', () => {
     cloud.add(id, { ...DefaultCustomData(), customTags: ['Old', 'Other'], notes: 'Old note' }, { version: 5 });
     otherCloud.add(id, { ...DefaultCustomData(), customTags: ['There'], notes: 'There', linkId: 'there' }, { version: 50, contactInfo: { id, name: 'There' } });
     use('first@c.us');
-    if (byHand) await rememberAccount();
-    else await sync();
+    if (!byHand) await sync();
 
     await connect(network);
     if (queue === 'fails') vi.spyOn(getCurrentDatabase().syncQueue, 'add').mockRejectedValueOnce(new Error('No space'));
@@ -201,12 +203,14 @@ describe('changes on a device and in the portal', () => {
 
     if (between === 'another workspace') {
       workspace = 20;
+      use(OTHER);
       await connect('online');
       for (let round = 0; round < 2; round += 1) await sync();
       expect((await db.contacts.get(id))!.customData).toMatchObject({ notes: 'There', customTags: ['There'] });
       await contactService.updateCustomData(id, { notes: 'New there', website: 'there.example.com' } as any);
       await sync();
       workspace = 10;
+      use('first@c.us');
     }
     if (between === 'another number') {
       use('second@c.us');
@@ -215,8 +219,6 @@ describe('changes on a device and in the portal', () => {
       use('first@c.us');
     }
     if (again) {
-      signedIn = true;
-      await rememberAccount();
       await connect(network);
       if (change === 'tags') await editTags(contactService, { id, contactInfo }, (tags: string[]) => [...tags, 'Again']);
       else await contactService.updateCustomData(id, { notes: 'Again' });
@@ -248,6 +250,7 @@ describe('changes on a device and in the portal', () => {
 
     if (between === 'another workspace') {
       workspace = 20;
+      use(OTHER);
       for (let round = 0; round < 2; round += 1) await sync();
       expect(otherCloud.contacts.get(id)).toMatchObject({ contactInfo: { name: 'There' }, customData: { notes: 'New there', customTags: ['There'], email: '' } });
       expect(otherCloud.contacts.get(id)!.customData.birthday).toBeUndefined();
@@ -271,11 +274,11 @@ describe('changes on a device and in the portal', () => {
     if (between === 'an edit') await contactService.updateCustomData(id, { email: 'a@example.com' });
     if (between === 'another workspace') {
       workspace = 20;
+      use(OTHER);
       await connect('online');
       await sync();
       workspace = 10;
-      signedIn = true;
-      await rememberAccount();
+      use('first@c.us');
     }
     if (between === 'a restart') {
       (syncQueue as any).queue = [];

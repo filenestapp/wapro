@@ -47,7 +47,6 @@ describe('SyncTimeManager Cloud Sync switch', () => {
     syncMocks.isCloudSyncTurnedOn.mockResolvedValue(false);
     syncMocks.setCloudSyncEnabled.mockResolvedValue(undefined);
     vi.spyOn(authService, 'isAuthenticated').mockReturnValue(true);
-    vi.spyOn(appStartupManager, 'needsRestartForSync').mockReturnValue(false);
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('en');
   });
 

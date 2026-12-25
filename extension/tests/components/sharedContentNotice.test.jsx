@@ -51,7 +51,6 @@ describe('SharedContentNotice', () => {
     vi.spyOn(authService, 'getState').mockImplementation(() => ({ userAuth: { user: { id: 3, role }, tenant: { id: 7 } } }));
     dbUtils.setSetting.mockReset().mockImplementation(async (_key, value) => { on = value; });
     trigger = vi.spyOn(appStartupManager, 'triggerSyncWithResult').mockResolvedValue(READ);
-    vi.spyOn(appStartupManager, 'needsRestartForSync').mockReturnValue(false);
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('en');
   });
 
@@ -193,8 +192,8 @@ describe('SharedContentNotice', () => {
     expect(status()).toBeEmptyDOMElement();
   });
 
-  it('asks for a restart until it is closed when this panel started as a guest', async () => {
-    appStartupManager.needsRestartForSync.mockReturnValue(true);
+  it('asks for a restart until it is closed when the sign-in changed meanwhile', async () => {
+    trigger.mockResolvedValue({ ...READ, ran: false, sessionChanged: true });
     await turnOn();
     expect(status()).toHaveTextContent(en.cloudSyncRestartRequired);
     expect(onSynced).not.toHaveBeenCalled();

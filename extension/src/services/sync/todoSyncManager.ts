@@ -5,7 +5,7 @@ import type { DbTodo } from '../../types/whatsapp';
 import { apiClient } from '../apiClient';
 import { authService } from '../authService';
 import { isCloudSyncRefusal } from '../billingService';
-import { currentAccount, currentUser } from '../currentAccount';
+import { currentAccount } from '../currentAccount';
 import { getModuleByKey, isCloudSyncEnabled, SyncModule } from '../syncTimeManager';
 import { plannedHere, plannedInCloud } from '../todoDevice';
 import { inOrder, isNoted, isUnsynced, nextStep, noteDeletion, noteSending, storeSynced, storeUnsynced, wasDeletedAfter } from './todoSyncState';
@@ -260,9 +260,8 @@ class TodoSyncManager {
     }
   }
 
-  /** Delete a to-do of this user in the cloud. */
-  async sendDeletion(id: string, user: string): Promise<void> {
-    if (currentUser() !== user) throw new Error('The deletion belongs to another user');
+  /** Delete a to-do in the cloud. */
+  async sendDeletion(id: string): Promise<void> {
     const ended = noteDeletion(id);
     const context = this.open();
     try {
@@ -404,7 +403,6 @@ class TodoSyncManager {
     assertCurrent(context);
     // The cloud has it now, for example from another device, so it can take the changes of this one.
     this.skipped.delete(this.skippedKey(context, item.id));
-    const user = currentUser();
     // One transaction, so a change by the scheduler or the user cannot fall between the read and the write.
     await database.transaction('rw', database.todos, database.syncQueue, async () => {
       const { id, version } = item;
@@ -418,7 +416,7 @@ class TodoSyncManager {
         // Deleted here, and the cloud does not know it yet or answered before it knew.
         if (wasDeletedAfter(id, asked)) return;
         const waiting = await database.syncQueue.where('entityId').equals(id)
-          .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete' && entry.payload?.user === user).count();
+          .filter(entry => entry.entityType === 'todo' && entry.operationType === 'delete' && entry.account === account).count();
         if (waiting) return;
       }
 

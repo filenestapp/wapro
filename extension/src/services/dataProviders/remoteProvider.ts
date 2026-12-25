@@ -449,8 +449,7 @@ class RemoteContactProvider implements ContactDataProvider {
     }
   }
 
-  /** `own`: the change waited, and the contact here has other content by now. */
-  async create({ own, ...contact }: Partial<DbContact> & { own?: boolean }): Promise<DbContact> {
+  async create(contact: Partial<DbContact>): Promise<DbContact> {
     if (!contact.id || !contact.contactInfo) {
       throw new Error('Remote provider requires contact.id and contact.contactInfo');
     }
@@ -462,10 +461,7 @@ class RemoteContactProvider implements ContactDataProvider {
       isActive: contact.isActive ?? true,
     }, await isBlockedHere(contact.id, contact.contactInfo));
 
-    const still = sameAccount();
     const account = currentAccount();
-    const before = own && await localDataProvider.contacts.get(contact.id);
-    still();
     try {
       const response = await cloud.request<RemoteContactResponse, typeof payload>(
         '/user/contacts',
@@ -478,10 +474,6 @@ class RemoteContactProvider implements ContactDataProvider {
       const saved = response.data!;
       noteInCloud(account, contact.id, false);
       if (contact.contactInfo.isManual) await this.addTyped(contact, saved);
-      if (own && saved.version) {
-        still();
-        await this.takeOver(contact.id, saved, before);
-      }
       return deserializeContact(saved);
     } catch (error) {
       // Deleted in the cloud, and a new message is no reason to add it again. An edit of the user or the next sync
@@ -509,18 +501,12 @@ class RemoteContactProvider implements ContactDataProvider {
       { former: { version: 0, customTags: [] } });
   }
 
-  /** The contact here had other content than the change that was sent. The next sync also brings its name. */
-  private async takeOver(id: string, { customData, version = 0 }: RemoteContactResponse, before?: DbContact | null | false): Promise<void> {
-    await dbUtils.replaceContactContent(id, customData, version, before ? before.customData : undefined, await waitingFields(id));
-    await dbUtils.setContactVersion(id, version - 1);
-  }
-
   /** `former` is what this device had before the first of the changes. */
   async update(
     id: string,
     payload: Partial<DbContact['customData']>,
     contactInfo?: WAContact,
-    { former, keepDeleted, own }: ContactUpdateOptions & { former?: { version: number; customTags: string[] }; own?: boolean } = {}
+    { former, keepDeleted }: ContactUpdateOptions & { former?: { version: number; customTags: string[] } } = {}
   ): Promise<void> {
     if (personFields(payload).length === 0 && isDeletedInCloud(id)) return;
     const body = withoutBlockedText({
@@ -548,9 +534,7 @@ class RemoteContactProvider implements ContactDataProvider {
     noteInCloud(account, id, false);
     if (!saved?.version || personFields(payload).length === 0) return;
     still();
-    if (own) {
-      await this.takeOver(id, saved, sent);
-    } else if (saved.restored) {
+    if (saved.restored) {
       // Otherwise the next sync would send the former tags and notes that this device still has.
       await dbUtils.replaceContactContent(id, saved.customData, saved.version, sent?.customData, await waitingFields(id, payload));
     } else if ((former?.version ?? 0) < saved.version) {

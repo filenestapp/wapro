@@ -15,7 +15,7 @@ vi.mock('../../src/utils/database', () => {
   dbUtils: { getSetting: vi.fn(async () => mocks.turnedOn) },
   };
 });
-vi.mock('../../src/services/currentAccount', () => ({ currentUser: () => '3', currentAccount: () => '7:3' }));
+vi.mock('../../src/services/currentAccount', () => ({ currentAccount: () => '7:3', changingAccount: () => '7:3', isAccount: () => true }));
 vi.mock('../../src/services/appStartupManager', () => ({ appStartupManager: { triggerSync: vi.fn() } }));
 vi.mock('../../src/services/dataProviders/localProvider', () => ({
   localDataProvider: {

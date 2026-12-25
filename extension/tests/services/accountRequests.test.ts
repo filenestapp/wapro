@@ -246,10 +246,11 @@ describe('another tab connects another account', () => {
   it('and this one stops until it is loaded again', async () => {
     localStorage.setItem(sessionKey(number), JSON.stringify(account(1)));
     authService.restoreSession(number);
+    authService._saveConnected();
     setConnection('connected');
     authService.startPermissionsUpdate();
     save(2);
-    expect(getCover()).toBe('CHANGED_ELSEWHERE');
+    expect(getCover()).toBe('SWITCHING');
     // Its timer stops too.
     expect(authService.getState().permissionsUpdateInterval).toBeNull();
     await expect(apiClient.request('/user/contacts')).rejects.toMatchObject({ code: 'NUMBER_NOT_CONFIRMED' });

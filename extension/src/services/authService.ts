@@ -17,11 +17,14 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
+import { accountOf } from './account';
+import { claimDatabase, needsAnotherDatabase, readOwner, waitsForOwner } from './accountDatabase';
+import { reloadDone } from './auth/reloadOnce';
 import { getConnection, getCover, isUndecided, mayWorkLocally, setConnection, setCover } from './access';
 import { bindResult } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
 import {
-  SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
+  ACCOUNT_REPLACED_EVENT, SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
   type StoredSession,
 } from './auth/sessionStore';
 
@@ -243,6 +246,8 @@ export const authService = {
   _seatConfirmedFor: -1,
   // null while signed out, and for a session that is not saved at all (identify).
   _savedAs: null as SavedAs | null,
+  // The last account that the server connected in this page, and its number.
+  _workedFor: null as { number: string; session: IdentifyUserResponse } | null,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -292,6 +297,12 @@ export const authService = {
     return stored ? sameAccount(stored, session) : unsaved;
   },
 
+  _savedToken(): string | null {
+    const savedAs = this._savedAs;
+    const stored = savedAs && (savedAs.signInId ? readSignIn(savedAs.number) : readSession(savedAs.number));
+    return stored?.token ?? apiClient.getAuthToken();
+  },
+
   /** Saves new permissions, names or a renewed token of the same account. */
   _saveSession(): void {
     const savedAs = this._savedAs;
@@ -306,6 +317,7 @@ export const authService = {
   _saveConnected(): void {
     const savedAs = this._savedAs;
     if (!savedAs) return;
+    this._workedFor = { number: savedAs.number, session: this._state.userAuth! };
     const saved = write(sessionKey(savedAs.number), toStored(this._state.userAuth!));
     // If it could not be saved, the next start connects the new sign-in once more.
     if (savedAs.signInId && !saved) return;
@@ -323,6 +335,7 @@ export const authService = {
     this._sessionGeneration += 1;
     // An account that is refused stays covered until the server has answered for the new sign-in.
     if (numberConfirmed) setCover(null);
+    else this._coverOther(data);
     setConnection(!data.token || data.guest ? 'none' : numberConfirmed ? 'connected' : 'connecting');
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
@@ -361,6 +374,12 @@ export const authService = {
       this.startPermissionsUpdate();
     }
     return data;
+  },
+
+  /** The panel is covered until the server has connected an account that needs another database. */
+  _coverOther(session: Pick<StoredSession, 'user' | 'tenant'>): void {
+    if (needsAnotherDatabase(session)) setCover(getCover() ?? 'CONNECTING');
+    else if (getCover() === 'CONNECTING') setCover(null);
   },
 
   _buildGuestFallback(currentUser: WAContact, locale?: string, startupManaged = false): IdentifyUserResponse {
@@ -427,6 +446,7 @@ export const authService = {
     this._state.lastIdentifyResult = this._state.userAuth;
     this._state.userId = session.user.id;
     this._state.isAuthenticated = true;
+    this._coverOther(session);
     setConnection('connecting');
     this._emitPermissionsUpdated(permissions);
     this._emitSessionChanged(startupManaged);
@@ -436,6 +456,22 @@ export const authService = {
   /** Whether another connected sign-in is saved for the number while this page uses a new or replaced one. */
   hasFormerSession(): boolean {
     return Boolean(this._savedAs && readSession(this._savedAs.number) && (this._savedAs.signInId || !this.isStillSaved()));
+  },
+
+  /**
+   * Whether another tab has saved another account than the one that this page has worked for. Then the panel stops and is
+   * loaded again. The sign-in of this page that is not connected yet is over.
+   */
+  stopIfChangedElsewhere(): boolean {
+    if (!this._savedAs || !this._workedFor) return false;
+    const { number, signInId } = this._savedAs;
+    const stored = readSession(number);
+    if (!stored || this._workedFor.number !== number || sameAccount(stored, this._workedFor.session)) return false;
+    if (signInId && readSignIn(number)?.id === signInId) remove(signInKey(number));
+    this.stopPermissionsUpdate();
+    if (getCover() !== 'CHANGED_ELSEWHERE') setCover('SWITCHING');
+    window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
+    return true;
   },
 
   /** Drops the sign-in of this page and loads the connected one of the number. False without another one. */
@@ -583,7 +619,9 @@ export const authService = {
 
   // Applies a sign-in answer only if the form that asked for it still wants it (the user may have
   // closed the dialog or started another sign-in meanwhile).
-  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): IdentifyUserResponse {
+  async _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): Promise<IdentifyUserResponse> {
+    // Decides whether the panel is covered.
+    await readOwner();
     if (options?.isCurrent && !options.isCurrent()) {
       throw new StaleSignInError();
     }
@@ -641,11 +679,14 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
+  /** Afterwards the panel may be covered as `SWITCHING`: the account is connected, and the caller calls `switchAccount`. */
   async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { startupManaged?: boolean; confirmNewSeat?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
     // It is saved for one number, and another tab may have ended it.
     if (this._savedAs && (this._savedAs.number !== currentUser.id || !this.isStillSaved())) throw new StaleSignInError();
     if (options?.confirmNewSeat) this._seatConfirmedFor = generation;
+    const signedInAs = this._state.userAuth ? accountOf(this._state.userAuth) : undefined;
+    let token: string | null = null;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
@@ -653,7 +694,10 @@ export const authService = {
       // The dialog and the panel say what the answer means, see _onBindFailed.
       suppressErrorToast: true,
       // Renewing the token may take a while, and another tab may have ended the sign-in meanwhile.
-      maySend: () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()),
+      maySend: () => {
+        token = apiClient.getAuthToken();
+        return generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved());
+      },
       body: {
         externalId: currentUser.id,
         displayName: currentUser.displayName || currentUser.name,
@@ -667,6 +711,8 @@ export const authService = {
       if (generation === this._sessionGeneration && options?.isCurrent?.() !== false) {
         // Another tab ended or replaced it: whatever the server says about it does not count any more.
         if (this._savedAs && !this.isStillSaved()) throw new StaleSignInError();
+        // The same account has a newer token meanwhile, so the refused one says nothing. It is tried again.
+        if (bindResult(error) === 'ended' && this._savedToken() !== token) error = new Error('The token was renewed meanwhile');
         this._onBindFailed(error);
       }
       throw error;
@@ -676,15 +722,25 @@ export const authService = {
     const answeredNumber = response.data?.user?.externalId;
     const answeredTenant = response.data?.tenant?.id;
     // The seat may be another user of the same workspace.
-    if (!response.data || (answeredNumber && answeredNumber !== currentUser.id) ||
+    if (!response.data?.user?.id || (answeredNumber && answeredNumber !== currentUser.id) ||
         (answeredTenant && answeredTenant !== this._state.userAuth?.tenant?.id)) {
       const error = new Error('WhatsApp binding response was not for this number');
       this._onBindFailed(error);
       throw error;
     }
-    if (options?.isCurrent && !options.isCurrent()) throw new StaleSignInError();
-    const session = this._applyAuthenticatedSession(response.data, options?.startupManaged);
+    const isWanted = () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()) && options?.isCurrent?.() !== false;
+    if (!isWanted()) throw new StaleSignInError();
+    const isOpen = await claimDatabase(currentUser.id, accountOf(response.data), signedInAs).catch((error) => {
+      if (isWanted()) this._onBindFailed(error);
+      throw error;
+    });
+    if (!isWanted()) throw new StaleSignInError();
+    if (!isOpen) setCover('SWITCHING');
+    const session = this._applyAuthenticatedSession(response.data, options?.startupManaged, isOpen);
     this._saveConnected();
+    // The next start would not find it, so loading the panel again does not help.
+    if (!isOpen && this._savedAs && (this._savedAs.unsaved || this._savedAs.signInId)) setCover('NOT_SAVED');
+    if (isOpen) reloadDone();
     return session;
   },
 
@@ -692,13 +748,15 @@ export const authService = {
   _onBindFailed(error: unknown): void {
     const result = bindResult(error);
     if (result === 'ended') return;
+    // The panel is covered meanwhile.
+    const open = this._state.userAuth && needsAnotherDatabase(this._state.userAuth) ? 'CONNECTING' : null;
     if (result === 'asked') {
-      setCover(null);
+      setCover(open);
       setConnection('asked');
       return;
     }
     const known = getCover() === result;
-    setCover(result === 'temporary' ? null : result);
+    setCover(result === 'temporary' ? open : result);
     setConnection('waiting');
     // Opens the upgrade dialog, but not again with each try. The page has a button for it.
     if (result === 'SEAT_LIMIT_REACHED' && !known) (error as APIError).dispatchErrorEvent({ includeApiError: false });
@@ -760,17 +818,18 @@ export const authService = {
       const data = response.data;
       // The answer is not saved, and must not be written over a saved sign-in either.
       this._savedAs = null;
-      if (data?.token) {
+      if (data?.token && await claimDatabase(currentUser.id, accountOf(data))) {
+        if (!current()) throw new StaleSignInError();
         return this._applyAuthenticatedSession(data, Boolean(startupCurrent));
       }
 
       // Guest Free mode returned by backend (requiresAuth=true, token="")
-      const permissions = withGuestBulkAllowance(normalizeExtensionPermissions(data?.permissions));
+      const permissions = withGuestBulkAllowance(normalizeExtensionPermissions(data?.token ? undefined : data?.permissions));
       const guestResult: IdentifyUserResponse = {
         guest: true,
         requiresAuth: data?.requiresAuth ?? true,
         plan: data?.plan || 'free',
-        user: data?.user || {
+        user: (!data?.token && data?.user) || {
           id: 0,
           externalId: currentUser.id,
           displayName: currentUser.displayName || currentUser.name || 'User',
@@ -917,10 +976,30 @@ export const authService = {
     this._saveSession();
   },
 
+  /** The open database may belong to another account than the one that signs in here or works with the number in another tab. */
+  _followOwner(): void {
+    const number = getOpenNumber();
+    if (this._savedAs && this._state.userAuth) {
+      this._coverOther(this._state.userAuth);
+      return;
+    }
+    const stored = number && readSession(number);
+    if (!stored || !needsAnotherDatabase(stored)) return;
+    setCover('SWITCHING');
+    window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
+  },
+
   /** Another tab changed something in the storage. A new sign-in there counts only once it is connected. */
   _onStorageChanged(key: string | null): void {
     const session = this._state.userAuth;
-    if (!this._savedAs || !session) return;
+    const openNumber = getOpenNumber();
+    const isSession = Boolean(openNumber) && (key === null || key === sessionKey(openNumber!));
+    // The other tab may have connected the first account of the database.
+    if (isSession && waitsForOwner()) void readOwner().then(owner => { if (owner) this._followOwner(); });
+    if (!this._savedAs || !session) {
+      if (isSession) this._followOwner();
+      return;
+    }
     if (this._savedAs.signInId) {
       if (!this.isStillSaved()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
       return;
@@ -931,13 +1010,7 @@ export const authService = {
     if (!stored) {
       this.logout({ savedElsewhere: true });
     } else if (!sameAccount(stored, session)) {
-      if (this.isNumberConfirmed()) {
-        // The panel starts anew with the sign-in that is saved now.
-        this.stopPermissionsUpdate();
-        setCover('CHANGED_ELSEWHERE');
-      } else {
-        window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
-      }
+      if (!this.stopIfChangedElsewhere()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
     } else if (stored.token !== session.token) {
       session.token = stored.token;
       session.expiresAt = stored.expiresAt;

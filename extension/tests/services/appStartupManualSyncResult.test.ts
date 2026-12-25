@@ -251,25 +251,6 @@ describe('appStartupManager manual and automatic sync results', () => {
     expect(appStartupManager.getState().syncStatus).toBe('failed');
   });
 
-  it('reports not_run with sessionChanged when session already changed since startup', async () => {
-    const spies = stubAllModuleSyncs('succeeded');
-    manager.syncedAccount = 'another account';
-
-    const result = await appStartupManager.triggerSyncWithResult();
-
-    expect(result.ran).toBe(false);
-    expect(result.outcome).toBe('not_run');
-    expect(result.sessionChanged).toBe(true);
-    expect(result.modules).toEqual([]);
-    expect(result.succeededModules).toEqual([]);
-    expect(result.failedModules).toEqual([]);
-    expect(result.skippedModules).toEqual([]);
-    expect(spies.contacts).not.toHaveBeenCalled();
-    expect(mocks.isCloudSyncEnabled).not.toHaveBeenCalled();
-    expect(chatListSyncManager.startInterval).not.toHaveBeenCalled();
-    expect(callLogSyncManager.startInterval).not.toHaveBeenCalled();
-  });
-
   it('stops before parallel modules and reports not_run when session changes during contact sync', async () => {
     const spies = stubAllModuleSyncs('succeeded');
     spies.contacts.mockImplementation(async () => {

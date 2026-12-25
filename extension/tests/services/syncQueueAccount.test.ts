@@ -148,7 +148,6 @@ describe.each(Object.entries(kinds))('a %s that waits in the queue', (_kind, cre
   })
 
   it('is not kept when nobody was ever signed in', async () => {
-    await db.settings.delete('lastAccount')
     tenant = 0
     user = 0
     await create()
@@ -225,20 +224,17 @@ it('an item of a closed database does not keep the others from being removed', a
   expect((await db.syncQueue.toArray()).map(item => item.entityType)).toEqual(['contact'])
 })
 
-it('a to-do is deleted in the cloud for the user who deleted it', async () => {
+it('a to-do is deleted in the cloud for the account that deleted it', async () => {
   const deletions: string[] = []
-  vi.spyOn(todoSyncManager, 'sendDeletion').mockImplementation(async (_id, owner) => {
-    if (owner !== String(user)) throw new Error('The deletion belongs to another user')
-    deletions.push(owner)
-  })
-  await db.todos.put({ id: 't1', title: 'One', completed: false } as any)
+  vi.spyOn(todoSyncManager, 'sendDeletion').mockImplementation(async () => { deletions.push(account()) })
+  await db.todos.put({ id: 't1', title: 'One', completed: false, syncedBy: account() } as any)
   whileChecking(() => use(10, 2))
   await hybridDataProvider.todos.delete('t1')
   await syncQueue.processQueue()
   expect(deletions).toEqual([])
   await use(10, 1)
   await syncQueue.processQueue()
-  expect(deletions).toEqual(['1'])
+  expect(deletions).toEqual(['10:1'])
   expect(await db.syncQueue.count()).toBe(0)
 })
 

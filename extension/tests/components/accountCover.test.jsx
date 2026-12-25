@@ -110,6 +110,17 @@ describe('the page instead of the content', () => {
     expect(onClose).toHaveBeenCalledOnce();
   });
 
+  it.each(['<dialog open></dialog>', '<div class="fixed inset-0"></div>'])('stays with Escape under %s', (html) => {
+    const onClose = open('SEAT_LIMIT_REACHED', true);
+    const holder = document.body.appendChild(document.createElement('div'));
+    holder.innerHTML = html;
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).not.toHaveBeenCalled();
+    holder.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
   it('goes back only to a sign-in that is there', () => {
     const giveUp = vi.spyOn(appStartupManager, 'giveUpSignIn').mockResolvedValue();
     vi.spyOn(authService, 'hasFormerSession').mockReturnValue(true);
@@ -123,6 +134,59 @@ describe('the page instead of the content', () => {
     open('CHANGED_ELSEWHERE', true);
     expect(screen.getByRole('heading', { name: 'accessChangedTitle' })).toBeInTheDocument();
     expect(buttons()).toEqual(['accessReload']);
+  });
+});
+
+describe('while an account is connected or opened', () => {
+  const open = (cover, connection) => {
+    setCover(cover);
+    setConnection(connection);
+    render(<AccountCover cover={cover} />);
+  };
+
+  it.each([['connecting', number], ['waiting', null]])('offers nothing before there is an answer (%s, number %s)', (connection, id) => {
+    setOpenNumber(id);
+    open('CONNECTING', connection);
+    expect(screen.getByRole('heading', { name: 'accessConnectingTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessConnecting: ana@example.com')).toBeInTheDocument();
+    expect(buttons()).toEqual(id ? ['accessOtherAccount', 'billingSignOut'] : []);
+  });
+
+  it('can be tried again while the server does not answer, or left', () => {
+    vi.spyOn(authService, 'hasFormerSession').mockReturnValue(true);
+    open('CONNECTING', 'waiting');
+    expect(screen.getByText('accessWaiting')).toBeInTheDocument();
+    expect(buttons()).toEqual(['accountEmailRetry', 'accessOtherAccount', 'accessGoBack', 'billingSignOut']);
+  });
+
+  it('goes on with the question about the seat', () => {
+    const ask = vi.spyOn(appStartupManager, 'askAgain').mockImplementation(() => {});
+    open('CONNECTING', 'asked');
+    expect(screen.getByText('accessAsked')).toBeInTheDocument();
+    press('accessContinue');
+    expect(ask).toHaveBeenCalledOnce();
+  });
+
+  it('has nothing to decide while the panel is loaded again', () => {
+    open('SWITCHING', 'connected');
+    expect(screen.getByRole('heading', { name: 'accessSwitchingTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessSwitching: ana@example.com')).toBeInTheDocument();
+    expect(screen.queryByText('accessStopped')).not.toBeInTheDocument();
+    expect(buttons()).toEqual([]);
+  });
+});
+
+describe('when the sign-in could not be saved', () => {
+  it('can only be left', () => {
+    const logout = vi.spyOn(authService, 'logout').mockImplementation(() => {});
+    setCover('NOT_SAVED');
+    setConnection('connecting');
+    render(<AccountCover cover="NOT_SAVED" />);
+    expect(screen.getByRole('heading', { name: 'accessNotSavedTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessNotSaved: ana@example.com')).toBeInTheDocument();
+    expect(buttons()).toEqual(['billingSignOut']);
+    press('billingSignOut');
+    expect(logout).toHaveBeenCalledOnce();
   });
 });
 
@@ -162,6 +226,7 @@ describe('the line above the content', () => {
 it('has every text in each language', () => {
   const keys = ['authSeatsFull', 'authSeatDisabled', 'authWhatsAppMismatch', 'authWorkspaceInactive', 'accessRefusedTitle', 'accessStopped',
     'accessStillRefused', 'accessBuySeats', 'accessOtherAccount', 'accessGoBack', 'accessChangedTitle', 'accessChangedElsewhere', 'accessReload',
-    'accessWaiting', 'accessAsked', 'accessContinue', 'accountEmailRetry', 'billingSignOut'];
+    'accessWaiting', 'accessAsked', 'accessContinue', 'accountEmailRetry', 'billingSignOut', 'accessConnectingTitle', 'accessConnecting', 'accessSwitchingTitle', 'accessSwitching',
+    'accessStartedEmpty', 'authContentBefore', 'accessNotSavedTitle', 'accessNotSaved', 'startErrorTitle', 'startErrorBody'];
   for (const texts of [en, es, pt, zh]) expect(keys.filter((key) => !texts[key])).toEqual([]);
 });

@@ -13,6 +13,7 @@ import { campaignService } from '../../services/campaignService';
 import { timeBasedReplyService } from '../../services/timeBasedReplyService';
 import { contactService } from '../../services/contactService';
 import { GetTodoBadgeCount, isBirthdayToday } from '../../utils/functions';
+import { getCurrentDatabase } from '../../utils/database';
 import { debugLogger } from '../../utils/debug';
 import {
   activeCampaigns,
@@ -103,7 +104,7 @@ const TodayView = ({ onPageChange }) => {
   }, [todoSavedFor]);
   const [now, setNow] = useState(() => new Date());
   const [waiting, setWaiting] = useState([]);
-  const [dismissedWaiting, setDismissedWaiting] = useState(() => loadDismissedWaiting());
+  const [dismissedWaiting, setDismissedWaiting] = useState(() => loadDismissedWaiting(undefined, getCurrentDatabase().name));
   const [todos, setTodos] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
   const [replies, setReplies] = useState([]);
@@ -177,7 +178,7 @@ const TodayView = ({ onPageChange }) => {
   const dismissChat = (chat) => {
     setDismissedWaiting((prev) => {
       const next = dismissWaitingChat(prev, chat.chatId, chat.timestamp, Math.floor(Date.now() / 1000));
-      saveDismissedWaiting(next);
+      saveDismissedWaiting(next, undefined, getCurrentDatabase().name);
       return next;
     });
   };

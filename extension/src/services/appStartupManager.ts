@@ -1,4 +1,6 @@
-import { ACCESS_EVENT, getConnection, getCover, setConnection, startTimer } from './access';
+import { ACCESS_EVENT, getConnection, getCover, isLeaving, mayUseCloud, setConnection, startTimer } from './access';
+import { readOwner } from './accountDatabase';
+import { switchAccount } from './accountSwitch';
 import { StaleSignInError, authService } from './authService';
 import { rereadPlan } from './billingService';
 import { getCurrentDatabase } from '../utils/database';
@@ -16,7 +18,7 @@ import { campaignSyncManager } from './sync/campaignSyncManager';
 import { timeBasedReplySyncManager } from './sync/timeBasedReplySyncManager';
 import { actionSyncManager } from './sync/actionSyncManager';
 import { websocketService } from './websocketService';
-import { SIGN_IN_LOST_EVENT, getOpenNumber } from './auth/sessionStore';
+import { ACCOUNT_REPLACED_EVENT, SIGN_IN_LOST_EVENT, getOpenNumber } from './auth/sessionStore';
 import { networkManager } from './networkManager';
 import whatsappService from './whatsapp';
 import { customTagSyncManager } from './sync/customTagSyncManager';
@@ -29,7 +31,6 @@ import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
 import workflowSchedulerService from './workflowSchedulerService';
 import { currentAccount, watchAccount } from './currentAccount';
-import { rememberAccount } from './lastAccount';
 import { noteLeft } from './missedCampaigns';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
@@ -186,7 +187,8 @@ class AppStartupManager {
         this.syncedAccount = authService.isAuthenticated() ? currentAccount() : undefined;
         await this.rebuildSyncQueue();
         if (startup !== this.startupGeneration) return;
-        if (this.isCurrentSession(generation)) await this.handleOnlineInitialization();
+        if (this.isCurrentSession(generation) && mayUseCloud()) await this.handleOnlineInitialization();
+        else this.forgetSkippedSync();
       } else {
         // Stay local until the commercial session has been validated.
         await this.handleOfflineInitialization();
@@ -199,8 +201,8 @@ class AppStartupManager {
         this.addStartupWindowListener(type, () => void this.recover());
       }
       this.watchForRecovery();
-      // Somebody signed in while the panel was starting.
-      this.followSignIn();
+      // Somebody signed in or out while the panel was starting.
+      this.followSession();
 
       debugLogger.log('AppStartupManager: Initialization completed');
 
@@ -216,6 +218,9 @@ class AppStartupManager {
     const current = () => startup === this.startupGeneration;
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
+      // Another tab may have connected the first account since the database was opened.
+      if (!restored) await readOwner();
+      if (!current()) return;
       if (restored || authService.restoreSession(currentUser.id, true)) {
         const account = authService.getAccountName();
         const answer = await this.connect(currentUser, locale, { startupManaged: true, isCurrent: current });
@@ -264,6 +269,10 @@ class AppStartupManager {
     this.connecting += 1;
     try {
       await authService.bindWhatsApp(user, locale, { ...options, isCurrent });
+      if (isLeaving()) {
+        void switchAccount();
+        return 'replaced';
+      }
       this.retries = 0;
       this.updateState({ authStatus: 'online', networkStatus: 'online' });
       debugLogger.log('AppStartupManager: The account is connected to the number');
@@ -272,8 +281,8 @@ class AppStartupManager {
       // A newer sign-in or start decides, or something is being sent, which every answer would interrupt.
       if (generation !== authService.getSessionGeneration() || !isCurrent()) return 'replaced';
       if (error instanceof StaleSignInError) {
-        // Another tab ended or replaced it, before the browser has told this one. Afterwards the panel is loaded again.
-        if (getCover() !== 'CHANGED_ELSEWHERE') void this.giveUpSignIn(user, locale);
+        // Another tab ended or replaced it, maybe before the browser has told this one.
+        void this.giveUpSignIn(user, locale);
         return 'replaced';
       }
       const answer = bindResult(error);
@@ -299,7 +308,6 @@ class AppStartupManager {
 
     const generation = authService.getSessionGeneration();
     const isAuthenticated = authService.isAuthenticated();
-    if (isAuthenticated) await rememberAccount();
     const cloudSyncEnabled = isAuthenticated && (await isCloudSyncTurnedOn());
     // Refresh subscription snapshot & 24h entitlement lease. Sync waits a few seconds for it,
     // because the plan may have ended since the last run.
@@ -381,7 +389,7 @@ class AppStartupManager {
   /** Tries again later until the account is connected: after 30 seconds, then after longer pauses up to 5 minutes. */
   keepConnecting(): void {
     clearTimeout(this.retry);
-    if (!this.waitsForConnection() || getCover()) return;
+    if (!this.waitsForConnection() || (getCover() && getCover() !== 'CONNECTING')) return;
     this.retry = setTimeout(() => {
       this.retries += 1;
       void this.tryToConnect();
@@ -390,7 +398,7 @@ class AppStartupManager {
 
   // The person decides about the question, and the start tries by itself.
   private waitsForConnection(): boolean {
-    return authService.isAuthenticated() && authService.isWaitingForNumber() && !this.isWaitingForSeat() && !this.choosingAccount;
+    return authService.isAuthenticated() && authService.isWaitingForNumber() && !this.isWaitingForSeat() && !this.choosingAccount && !isLeaving();
   }
 
   /** Tries now: by the timer, because the network is back, or because the person asked for it. */
@@ -468,6 +476,7 @@ class AppStartupManager {
   private async returnToFormerAccount(currentUser: { id: string }, locale?: string): Promise<void> {
     clearTimeout(this.retry);
     this.retries = 0;
+    if (authService.stopIfChangedElsewhere()) return;
     if (!authService.returnToFormerSession()) {
       authService.logout({ refused: true });
       // A start that was still connecting it goes on as a visitor.
@@ -489,17 +498,19 @@ class AppStartupManager {
     const startup = this.startupGeneration;
     const generation = authService.getSessionGeneration();
     this.updateState({ authStatus: 'online', networkStatus: 'online' });
-    if (this.needsRestartForSync()) {
-      await rememberAccount();
-      return;
-    }
     this.syncedAccount = currentAccount();
     await this.rebuildSyncQueue();
     // It counted the wait as an outage, and would be asked again only within a minute.
     await networkManager.checkNetworkStatus();
-    if (startup === this.startupGeneration && this.isCurrentSession(generation) && authService.isNumberConfirmed()) {
-      await this.handleOnlineInitialization();
-    }
+    if (startup !== this.startupGeneration) return;
+    if (this.isCurrentSession(generation) && mayUseCloud()) return this.handleOnlineInitialization();
+    this.forgetSkippedSync();
+    this.followSession();
+  }
+
+  // The same account may be connected again meanwhile, and its sync has not started.
+  private forgetSkippedSync(): void {
+    if (this.syncedAccount === currentAccount()) this.syncedAccount = undefined;
   }
 
   private stopSync(): void {
@@ -522,16 +533,14 @@ class AppStartupManager {
       if (!this.state.isInitialized || (event as CustomEvent).detail?.startupManaged) return;
       this.retries = 0;
       clearTimeout(this.retry);
-      if (!this.followSignIn() && this.state.authStatus === 'online') {
-        this.updateState({ authStatus: 'offline' });
-        this.stopSync();
-      }
+      this.followSession();
     };
     this.addStartupWindowListener('auth:session-changed', onSessionChanged);
     this.addStartupWindowListener(SIGN_IN_LOST_EVENT, () => {
       const number = getOpenNumber();
       if (number) void this.giveUpSignIn({ id: number });
     });
+    this.addStartupWindowListener(ACCOUNT_REPLACED_EVENT, () => void switchAccount());
     let covered = getCover() !== null;
     this.addStartupWindowListener(ACCESS_EVENT, () => {
       if (covered === (getCover() !== null)) return;
@@ -545,9 +554,15 @@ class AppStartupManager {
     });
   }
 
+  private followSession(): void {
+    if (this.followSignIn() || this.state.authStatus !== 'online') return;
+    this.updateState({ authStatus: 'offline' });
+    this.stopSync();
+  }
+
   /** Goes online with the account that is connected to the number now. False without one. */
   private followSignIn(): boolean {
-    if (!authService.isAuthenticated() || !authService.isNumberConfirmed()) return false;
+    if (!authService.isAuthenticated() || !mayUseCloud()) return false;
     // Only the token is new.
     if (this.state.authStatus === 'online' && this.syncedAccount === currentAccount()) return true;
     this.stopSync();
@@ -558,11 +573,6 @@ class AppStartupManager {
   // Whether the given session (see authService.getSessionGeneration) is still the signed-in one.
   private isCurrentSession(generation: number): boolean {
     return authService.isAuthenticated() && authService.getSessionGeneration() === generation;
-  }
-
-  /** This panel has synced for another account. For the one that is signed in now it starts after a restart. */
-  needsRestartForSync(): boolean {
-    return authService.isAuthenticated() && this.syncedAccount !== undefined && this.syncedAccount !== currentAccount();
   }
 
   /**
@@ -1263,7 +1273,6 @@ class AppStartupManager {
    * 手动触发数据同步并返回每个模块的结果
    */
   async triggerSyncWithResult(generation: number = authService.getSessionGeneration()): Promise<ManualSyncResult> {
-    if (this.needsRestartForSync()) return this.buildSyncResult(false, [], true);
     if (!authService.isAuthenticated()) {
       debugLogger.warn('AppStartupManager: Cannot sync - user not authenticated');
       return this.buildSyncResult(false, []);

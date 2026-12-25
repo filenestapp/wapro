@@ -7,7 +7,8 @@ import { suggestedDate } from '../../content/utils/smartFollowUp'
 import { webcrypto } from 'node:crypto'
 
 const env = vi.hoisted(()=>({ generation:1, create:true, update:true, ai:true, chat:'1@c.us' }))
-vi.mock('../../src/utils/database',()=>({getCurrentDatabase:()=>env,getDatabaseForUser:()=>env}))
+vi.mock('../../src/utils/database', () => ({ getCurrentDatabase: () => env }))
+vi.mock('../../src/services/accountDatabase', () => ({ isDatabaseOf: () => true }))
 vi.mock('../../src/services/apiClient',()=>({apiClient:{request:vi.fn()}}))
 vi.mock('../../src/services/whatsapp',()=>({default:{
   getConnectionInfo:()=>({ready:true,user:{id:env.chat}}),sendToContent:vi.fn()

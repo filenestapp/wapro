@@ -3,8 +3,6 @@ import { ThemeProvider } from './hooks/useTheme';
 import { TranslationProvider, useTranslation } from './hooks/useTranslation';
 import { NotificationProvider } from './contexts/NotificationContext';
 import {
-  initializeDatabase,
-  closeUserDatabase,
   getCurrentDatabase,
 } from './utils/database';
 import { attachCrashLoggerToDB } from './utils/crashLogger';
@@ -39,6 +37,8 @@ import { createScheduledCampaignManager } from './services/scheduledCampaignMana
 import { translationUtil } from './utils/translation';
 import { debugLogger } from './utils/debug';
 import { getCover } from './services/access';
+import StartError from './components/StartError';
+import { openDatabaseFor } from './services/accountDatabase';
 import { sendReady, watchCover } from './services/panelReady';
 import { useCover } from './hooks/useAccess';
 import { websocketService } from './services/websocketService';
@@ -248,13 +248,8 @@ function AppContent(): JSX.Element {
       if (userId && userId !== currentDbUserId) {
         debugLogger.log(`Initializing database for user: ${userId}`);
         try {
-          // Close previous user's database if different
-          if (currentDbUserId) {
-            await closeUserDatabase(currentDbUserId);
-          }
-
-          // Initialize new user's database with defaults
-          await initializeDatabase(userId, { skipDefaults: false });
+          // Only another number closes the one that is open.
+          await openDatabaseFor(userId);
           setCurrentDbUserId(userId);
 
           // Attach crash logger to DB for fatal error persistence
@@ -572,7 +567,7 @@ function AppContent(): JSX.Element {
 
 function App(): JSX.Element {
   const [isDatabaseReady, setIsDatabaseReady] = useState<boolean>(false);
-  const [initError, setInitError] = useState<string | null>(null);
+  const [initError, setInitError] = useState<Error | null>(null);
 
   // Phase 1: Initialize database BEFORE rendering providers
   useEffect(() => {
@@ -584,14 +579,14 @@ function App(): JSX.Element {
 
         if (!userId) {
           debugLogger.warn('No userId found in URL parameters');
-          setInitError('No userId found');
+          setInitError(new Error('No userId found'));
           return;
         }
 
         debugLogger.log('Phase 1: Initializing database for user:', userId);
 
         // Initialize database
-        await initializeDatabase(userId, { skipDefaults: false });
+        await openDatabaseFor(userId);
         debugLogger.log('Database initialized successfully');
 
         // Attach crash logger to DB for fatal error persistence
@@ -609,23 +604,15 @@ function App(): JSX.Element {
         setIsDatabaseReady(true);
       } catch (error) {
         debugLogger.error('Database initialization failed:', error);
-        setInitError('Database initialization failed: ' + (error as Error).message);
+        setInitError(error as Error);
       }
     };
 
     initDatabase();
   }, []);
 
-  // Show error screen if initialization failed
   if (initError) {
-    return (
-      <div className="w-full h-screen flex items-center justify-center bg-gray-100 dark:bg-gray-900">
-        <div className="text-center">
-          <h1 className="text-2xl font-bold text-red-600 mb-4">Initialization Error</h1>
-          <p className="text-gray-600 dark:text-gray-400">{initError}</p>
-        </div>
-      </div>
-    );
+    return <StartError error={initError} number={new URLSearchParams(window.location.search).get('userId')} />;
   }
 
   // Show loading screen until database is ready
