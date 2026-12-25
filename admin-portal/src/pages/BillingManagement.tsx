@@ -27,12 +27,14 @@ import {
   planChange,
   planFacts,
   planPrice,
+  proBlocked,
   refusalText,
   seatChange,
   seatsToBuy,
   statusBadge,
   storageSize,
   storageUsage,
+  withoutEndedBusiness,
   type BillingText,
   type PlanCatalogEntry,
 } from '../config/billingPlans';
@@ -87,7 +89,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
     try {
       const snapshot = await apiService.getBillingSubscription(isSuperAdmin ? Number(tenantId) : undefined);
       if (current !== latestLoad.current) return;
-      setSubscription(snapshot);
+      setSubscription(withoutEndedBusiness(snapshot));
       onSubscription?.(snapshot);
     } catch (error) {
       if (current !== latestLoad.current) return;
@@ -256,6 +258,15 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
     if (plan.code === currentPlanCode) {
       return <Button block disabled icon={<CheckOutlined />}>{t('billing.currentPlan')}</Button>;
     }
+    const blocked = plan.code === 'pro' ? proBlocked(subscription) : [];
+    if (blocked.length > 0) {
+      return (
+        <>
+          <p id="billing-pro-later" className="portal-record__meta">{blocked.map(factText).join(' ')}</p>
+          <Button block disabled aria-describedby="billing-pro-later">{t('billing.notNow')}</Button>
+        </>
+      );
+    }
     if (manageViaPortal && !(canUpgrade && plan.code === 'business')) {
       return (
         <Button block onClick={openPortal} loading={pendingAction === 'portal'} disabled={!!pendingAction}>
@@ -322,7 +333,8 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   };
 
   const showRequested = !readOnly && !!subscription && !!requestedPlan && !checkoutState
-    && currentPlanCode !== requestedPlan.code && !manageViaPortal;
+    && currentPlanCode !== requestedPlan.code && !manageViaPortal
+    && !(requestedPlan.code === 'pro' && proBlocked(subscription).length > 0);
 
   // Sign-up with Business goes straight on to the payment. The request is router state, not part
   // of the URL, and is dropped at once, so a link or a return from Stripe cannot repeat it.

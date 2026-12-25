@@ -3,6 +3,7 @@
   "All WhatsApp seats of this workspace are in use. Deactivate a WhatsApp user or add seats in Billing.": "这个工作区的 WhatsApp 座席已用完。请停用一个 WhatsApp 用户，或在“套餐与账单”页面增加座席。",
   "API key not found": "没有找到这个 API 密钥。",
   "Only an administrator of the workspace can change its plan": "只有这个工作区自己的管理员才能更改套餐。",
+  "Your Business plan is still running. You can choose Pro or Business again after it has ended. To end it, cancel the renewal in the billing portal.": "Business 还在有效期内，到期后可以重新选择 Pro 或 Business。如果不想续费，请在账单管理页取消续费。",
   "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first.": "上一笔付款还没有完成。如果正在处理，请稍后再试；如果没有，请先在账单管理页付清。",
   "At least one role permission is required": "请至少选择一项权限。",
   "Billing service unavailable": "账单服务暂时不可用，请稍后再试。",

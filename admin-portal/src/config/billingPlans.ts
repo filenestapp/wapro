@@ -116,6 +116,26 @@ export const planChange = (subscription?: { planCode: string; status: string; ha
   return { portal, upgrade: portal && subscription!.planCode === 'pro' && ['active', 'trialing'].includes(subscription!.status) };
 };
 
+/** A Business plan without renewal is over at its end date, also before the server has heard from Stripe. */
+export const withoutEndedBusiness = <T extends PlanState>(plan: T, now = Date.now()): T =>
+  (plan.planCode === 'business' && plan.status === 'active' && plan.cancelAtPeriodEnd && Date.parse(plan.currentPeriodEnd || '') <= now
+    ? { ...plan, status: 'canceled', effectivePlanCode: 'free', hasStripeSubscription: false }
+    : plan);
+
+/**
+ * Why Pro cannot be chosen: a running Business plan cannot change to Pro (contract §4.2 item 3). The
+ * customer lets it end first and then chooses again. Empty when Pro can be chosen.
+ */
+export const proBlocked = (plan: PlanState, now = Date.now()): BillingText[] => {
+  if ((plan.effectivePlanCode || plan.planCode) !== 'business') return [];
+  const until = paidUntil(plan, now);
+  const ends = plan.cancelAtPeriodEnd || plan.status === 'canceled';
+  return [
+    ...(until ? [{ id: 'billing.proLater.until', date: until }] : []),
+    { id: ends ? 'billing.proLater.ends' : 'billing.proLater' },
+  ];
+};
+
 interface PaymentState {
   status: string;
   hasOpenInvoice: boolean;
@@ -217,6 +237,7 @@ export const paymentNotice = (plan: PlanState, canPay: boolean, now = Date.now()
 const refusals: Record<string, string> = {
   SEAT_CHANGE_SCHEDULED: 'billing.error.changeScheduled',
   SUBSCRIPTION_PAYMENT_DUE: 'billing.error.paymentDue',
+  BUSINESS_PLAN_ACTIVE: 'billing.proLater',
 };
 
 /** The text for a refused payment step, if the page has its own. */

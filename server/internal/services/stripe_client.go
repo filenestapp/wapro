@@ -28,7 +28,8 @@ type StripeClient interface {
 	IsConfigured() bool
 	CreateCustomer(ctx context.Context, email, name string, tenantID uint) (string, error)
 	CreateCheckoutSession(ctx context.Context, req StripeCheckoutSessionRequest) (*StripeCheckoutSessionResponse, error)
-	CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error)
+	// CreateBillingPortalSession uses the default portal settings of the account without a configuration.
+	CreateBillingPortalSession(ctx context.Context, customerID, returnURL, configuration string) (*StripePortalSessionResponse, error)
 	// CreateSubscriptionUpdateSession opens the Stripe page where the customer confirms a new
 	// price or quantity.
 	CreateSubscriptionUpdateSession(ctx context.Context, req StripeSubscriptionUpdateRequest) (*StripePortalSessionResponse, error)
@@ -55,6 +56,8 @@ type StripeSubscriptionUpdateRequest struct {
 	ReturnURL string
 	// CompletedURL opens after the confirmation. Without it Stripe shows its own page.
 	CompletedURL string
+	// Configuration names the portal settings, which must offer the new price. Empty: the default ones.
+	Configuration string
 }
 
 type StripeCheckoutSessionRequest struct {
@@ -293,7 +296,7 @@ func (c *HTTPStripeClient) CreateCheckoutSession(ctx context.Context, req Stripe
 	return &resp, nil
 }
 
-func (c *HTTPStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error) {
+func (c *HTTPStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL, configuration string) (*StripePortalSessionResponse, error) {
 	if !c.IsConfigured() {
 		return nil, ErrStripeNotConfigured
 	}
@@ -301,6 +304,9 @@ func (c *HTTPStripeClient) CreateBillingPortalSession(ctx context.Context, custo
 	form.Set("customer", customerID)
 	if returnURL != "" {
 		form.Set("return_url", returnURL)
+	}
+	if configuration != "" {
+		form.Set("configuration", configuration)
 	}
 
 	var resp StripePortalSessionResponse
@@ -319,6 +325,9 @@ func (c *HTTPStripeClient) CreateSubscriptionUpdateSession(ctx context.Context, 
 	form.Set("customer", req.CustomerID)
 	if req.ReturnURL != "" {
 		form.Set("return_url", req.ReturnURL)
+	}
+	if req.Configuration != "" {
+		form.Set("configuration", req.Configuration)
 	}
 	form.Set("flow_data[type]", "subscription_update_confirm")
 	form.Set(flow+"[subscription]", req.SubscriptionID)

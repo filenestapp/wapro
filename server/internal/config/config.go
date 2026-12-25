@@ -45,19 +45,22 @@ type Config struct {
 		AllowLegacyIdentify   bool
 	}
 	Billing struct {
-		StripeSecretKey            string
-		StripeWebhookSecret        string
-		StripePublishableKey       string
-		StripeAPIBaseURL           string
-		StripeSuccessURL           string
-		StripeCancelURL            string
-		StripePortalReturnURL      string
-		StripePriceProMonthly      string
-		StripePriceProYearly       string
-		StripePriceBusinessMonthly string
-		StripePriceBusinessYearly  string
-		DefaultTrialDays           int
-		EntitlementSigningKey      string
+		StripeSecretKey       string
+		StripeWebhookSecret   string
+		StripePublishableKey  string
+		StripeAPIBaseURL      string
+		StripeSuccessURL      string
+		StripeCancelURL       string
+		StripePortalReturnURL string
+		// StripePortalConfigurationPro is the Stripe portal configuration (bpc_...) that offers only the
+		// Pro prices. The default configuration of the account offers only the Business prices.
+		StripePortalConfigurationPro string
+		StripePriceProMonthly        string
+		StripePriceProYearly         string
+		StripePriceBusinessMonthly   string
+		StripePriceBusinessYearly    string
+		DefaultTrialDays             int
+		EntitlementSigningKey        string
 	}
 	Integrations struct {
 		// SecretKeys is "id:key,id:key" with keys of 32 bytes in base64. The first one encrypts, all
@@ -182,6 +185,7 @@ func Load() *Config {
 	cfg.Billing.StripeSuccessURL = getEnv("STRIPE_SUCCESS_URL", "https://admin-portal.wapro.ai/billing?checkout=success")
 	cfg.Billing.StripeCancelURL = getEnv("STRIPE_CANCEL_URL", "https://admin-portal.wapro.ai/billing?checkout=canceled")
 	cfg.Billing.StripePortalReturnURL = getEnv("STRIPE_PORTAL_RETURN_URL", "https://admin-portal.wapro.ai/billing")
+	cfg.Billing.StripePortalConfigurationPro = getEnv("STRIPE_PORTAL_CONFIGURATION_PRO", "")
 	cfg.Billing.StripePriceProMonthly = getEnv("STRIPE_PRICE_PRO_MONTHLY", "")
 	cfg.Billing.StripePriceProYearly = getEnv("STRIPE_PRICE_PRO_YEARLY", "")
 	cfg.Billing.StripePriceBusinessMonthly = getEnv("STRIPE_PRICE_BUSINESS_MONTHLY", "")

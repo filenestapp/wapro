@@ -18,6 +18,7 @@ import (
 )
 
 type fakeBillingRepo struct {
+	priceErr      error
 	plans         map[string]*models.Plan
 	subsByTenant  map[uint]*models.Subscription
 	usageByKey    map[string]*models.UsagePeriod
@@ -54,6 +55,9 @@ func (r *fakeBillingRepo) FindPlanByCode(ctx context.Context, code string) (*mod
 }
 
 func (r *fakeBillingRepo) FindPlanByStripePriceID(ctx context.Context, priceID string) (*models.Plan, error) {
+	if r.priceErr != nil {
+		return nil, r.priceErr
+	}
 	for _, p := range r.plans {
 		if p.StripePriceIDMonthly == priceID || p.StripePriceIDYearly == priceID {
 			cp := *p
@@ -218,7 +222,12 @@ type fakeStripeClient struct {
 	remoteSub          *StripeSubscriptionObject
 	checkout           StripeCheckoutSessionRequest
 	subscriptionUpdate StripeSubscriptionUpdateRequest
-	readErr            error
+	// portalConfigurations are the settings of every page that was requested. refused is not accepted.
+	portalConfigurations []string
+	refused              string
+	refusal              error
+	listDeadline         time.Time
+	readErr              error
 	// subs are the subscriptions of the customer that have not ended.
 	subs []StripeSubscriptionObject
 	// open are the checkout pages that can still be paid. onExpire runs before one is closed.
@@ -246,6 +255,7 @@ func (f *fakeStripeClient) CreateCheckoutSession(ctx context.Context, req Stripe
 	return &session, nil
 }
 func (f *fakeStripeClient) ListSubscriptions(ctx context.Context, customerID string) ([]StripeSubscriptionObject, error) {
+	f.listDeadline, _ = ctx.Deadline()
 	return slices.Clone(f.subs), f.readErr
 }
 func (f *fakeStripeClient) ListOpenCheckoutSessions(ctx context.Context, customerID string) ([]StripeCheckoutSessionResponse, error) {
@@ -269,9 +279,22 @@ func (f *fakeStripeClient) ExpireCheckoutSession(ctx context.Context, sessionID 
 }
 func (f *fakeStripeClient) CreateSubscriptionUpdateSession(ctx context.Context, req StripeSubscriptionUpdateRequest) (*StripePortalSessionResponse, error) {
 	f.subscriptionUpdate = req
+	if err := f.openPage(req.Configuration); err != nil {
+		return nil, err
+	}
 	return &StripePortalSessionResponse{ID: "bps_test_2", URL: f.portalURL}, nil
 }
-func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL string) (*StripePortalSessionResponse, error) {
+func (f *fakeStripeClient) openPage(configuration string) error {
+	f.portalConfigurations = append(f.portalConfigurations, configuration)
+	if configuration != "" && configuration == f.refused {
+		return f.refusal
+	}
+	return nil
+}
+func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, customerID, returnURL, configuration string) (*StripePortalSessionResponse, error) {
+	if err := f.openPage(configuration); err != nil {
+		return nil, err
+	}
 	return &StripePortalSessionResponse{ID: "bps_test_1", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error) {
