@@ -258,20 +258,20 @@
       "name": "Free",
       "description": "For one person trying WA Pro on their own chats.",
       "cta": "Add to Chrome",
-      "features": "Local-first workspace (no cloud sync)|Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device",
+      "features": "Local-first workspace (no cloud sync)|Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device|With an account: bulk messages to 20 recipients, 3 times a day",
       "altCta": "Or download the desktop app"
     },
     "pro": {
       "name": "Pro",
       "description": "For busy sellers who run campaigns and want AI help.",
       "cta": "Start free trial",
-      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|Flows and Auto-forward|AI replies, translation and analysis|Team admin portal|Priority support"
+      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|Flows and Auto-forward|AI replies, translation and analysis|Priority support"
     },
     "business": {
       "name": "Business",
       "description": "For teams that share WhatsApp work and connect other tools.",
       "cta": "Start Business",
-      "features": "Everything in Pro|Plugins and webhooks|Integration steps in Flows|Credentials for connected tools|CRM connections such as Zoho|Business support"
+      "features": "Everything in Pro|Team admin portal|Plugins and webhooks|Integration steps in Flows|Credentials for connected tools|CRM connections such as Zoho|Business support"
     },
     "desktopNote": "Prefer an app?",
     "desktopLink": "Download for Windows or macOS",
@@ -288,9 +288,9 @@
       "q5": "How does the 14-day Pro trial work?",
       "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. If you stay on Free afterward, your local contacts and templates remain on your device.",
       "q6": "How do monthly AI credits work?",
-      "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Credits reset every billing month.",
+      "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Each extra Business seat adds {credits, number} credits a month. Credits start again on the first day of each month (UTC).",
       "q7": "Can we add more WhatsApp seats to Business?",
-      "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year. You can add seats at any time in billing."
+      "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year and adds {credits, number} AI credits a month and {storage} of storage for the whole workspace. You can add seats at any time in billing."
     },
     "closing": {
       "title": "Start with the free plan",
@@ -312,7 +312,9 @@
       "extraSeatsMonthly": "{count} WhatsApp seats, {price} a month for each extra seat",
       "extraSeatsYearly": "{count} WhatsApp seats, {price} a year for each extra seat",
       "aiCredits": "{count, number} AI credits / month",
-      "storage": "{size} storage"
+      "aiCreditsExtra": "{count, number} AI credits / month, {extra, number} more for each extra seat",
+      "storage": "{size} storage",
+      "storageExtra": "{size} storage, {extra} more for each extra seat"
     },
     "trial": "{days}-day free trial",
     "comparison": {
@@ -325,7 +327,11 @@
       "monthlyCell": "{price}/mo",
       "values": {
         "trial14": "14-day free trial",
-        "businessSeats": "3 included, extra seat {monthly}/mo or {yearly}/yr"
+        "businessSeats": "3 included, extra seat {monthly}/mo or {yearly}/yr",
+        "credits": "{credits, number} / mo",
+        "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
+        "businessStorage": "10 GB, {storage} more per extra seat",
+        "freeBulk": "20 recipients, 3 sends a day"
       },
       "rows": {
         "price": "Price (USD)",

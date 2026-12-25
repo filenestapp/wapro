@@ -258,20 +258,20 @@
       "name": "免费版",
       "description": "适合一个人在自己的聊天里先试用。",
       "cta": "添加到 Chrome",
-      "features": "本机优先工作区（不含云同步）|联系人标签|快捷回复和模板|基础 AI 回复和翻译|仪表盘和联系人保存在本机",
+      "features": "本机优先工作区（不含云同步）|联系人标签|快捷回复和模板|基础 AI 回复和翻译|仪表盘和联系人保存在本机|登录后可群发给 20 人，每天 3 次",
       "altCta": "或下载桌面应用"
     },
     "pro": {
       "name": "专业版",
       "description": "适合要做群发、需要 AI 帮忙的忙碌卖家。",
       "cta": "开始免费试用",
-      "features": "包含免费版全部功能|多设备云同步|云端素材库|群发和定时发送|自动流程和自动转发|AI 回复、翻译和分析|团队管理后台|优先支持"
+      "features": "包含免费版全部功能|多设备云同步|云端素材库|群发和定时发送|自动流程和自动转发|AI 回复、翻译和分析|优先支持"
     },
     "business": {
       "name": "商业版",
       "description": "适合多人协作处理 WhatsApp、需要对接其他工具的团队。",
       "cta": "开通商业版",
-      "features": "包含专业版全部功能|插件和 Webhook|自动流程中的集成步骤|已连接工具的凭证|对接 Zoho 等 CRM|商业支持"
+      "features": "包含专业版全部功能|团队管理后台|插件和 Webhook|自动流程中的集成步骤|已连接工具的凭证|对接 Zoho 等 CRM|商业支持"
     },
     "desktopNote": "更喜欢用应用？",
     "desktopLink": "下载 Windows 或 macOS 版",
@@ -288,9 +288,9 @@
       "q5": "专业版的 14 天免费试用怎么算？",
       "a5": "新创建的工作区可获得 14 天专业版免费试用，解锁多设备云同步、云端素材库、群发定时、自动流程、自动转发以及每月 2,000 AI 积分。试用结束后若继续使用免费版，本机联系人和模板仍保留在你的设备上。",
       "q6": "每月的 AI 积分额度如何计算？",
-      "a6": "各套餐每月提供固定 AI 积分，用于 AI 建议回复、翻译与对话分析：免费版每月 50 积分、专业版每月 2,000 积分、商业版每月 10,000 积分，按计费周期每月重置。",
+      "a6": "各套餐每月提供固定 AI 积分，用于 AI 建议回复、翻译与对话分析：免费版每月 50 积分、专业版每月 2,000 积分、商业版每月 10,000 积分。商业版每加购一个席位，每月多 {credits, number} 积分。积分在每月 1 日（UTC）重新计算。",
       "q7": "商业版可以增加更多 WhatsApp 席位吗？",
-      "a7": "可以。商业版包含 3 个 WhatsApp 席位，每加购一个席位每月 {monthly}，按年付为每年 {yearly}。您可以随时在账单中加购。"
+      "a7": "可以。商业版包含 3 个 WhatsApp 席位，每加购一个席位每月 {monthly}，按年付为每年 {yearly}，并为整个工作区每月增加 {credits, number} AI 积分和 {storage} 存储空间。您可以随时在账单中加购。"
     },
     "closing": {
       "title": "从免费版开始",
@@ -312,7 +312,9 @@
       "extraSeatsMonthly": "{count} 个 WhatsApp 席位，每加购一个每月 {price}",
       "extraSeatsYearly": "{count} 个 WhatsApp 席位，每加购一个每年 {price}",
       "aiCredits": "每月 {count, number} AI 积分",
-      "storage": "{size} 存储空间"
+      "aiCreditsExtra": "每月 {count, number} AI 积分，每加购一个席位多 {extra, number}",
+      "storage": "{size} 存储空间",
+      "storageExtra": "{size} 存储空间，每加购一个席位多 {extra}"
     },
     "trial": "{days} 天免费试用",
     "comparison": {
@@ -325,7 +327,11 @@
       "monthlyCell": "{price}/月",
       "values": {
         "trial14": "14 天免费试用",
-        "businessSeats": "含 3 个，加购每个每月 {monthly} 或每年 {yearly}"
+        "businessSeats": "含 3 个，加购每个每月 {monthly} 或每年 {yearly}",
+        "credits": "每月 {credits, number}",
+        "businessCredits": "每月 10,000，每个加购席位多 {credits, number}",
+        "businessStorage": "10 GB，每个加购席位多 {storage}",
+        "freeBulk": "每次 20 人，每天 3 次"
       },
       "rows": {
         "price": "价格（美元）",

@@ -16,6 +16,8 @@ export interface PlanCatalogEntry {
 export const BUSINESS_SEATS = 3;
 export const MAX_BUSINESS_SEATS = 100;
 export const EXTRA_SEAT_PRICE: Record<BillingInterval, number> = { month: 20, year: 192 };
+/** What each extra seat adds to the shared amounts of the workspace. */
+export const EXTRA_SEAT_AMOUNTS = { aiCreditsMonthly: 2000, storageMb: 2048 };
 
 export const planCatalog: PlanCatalogEntry[] = [
   {

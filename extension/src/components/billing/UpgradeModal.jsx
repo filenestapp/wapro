@@ -49,7 +49,7 @@ const formatDollars = (cents) => {
 };
 
 const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
-  const { t } = useTranslation();
+  const { t, currentLanguage } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [paywallDetail, setPaywallDetail] = useState(null);
   const [interval, setInterval] = useState('month');
@@ -360,6 +360,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                 busy={Boolean(loadingPlan)}
                 onSubmit={choice => openCheckout({ planCode: 'business', ...choice })}
                 t={t}
+                currentLanguage={currentLanguage}
               />
             )) : (<>
             <div className="flex items-center justify-between gap-4 mb-5 flex-wrap">
@@ -458,7 +459,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                         </li>
                         <li className="flex items-center gap-2">
                           <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                          <span>{plan.aiCreditsMonthly.toLocaleString()} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
+                          <span>{plan.aiCreditsMonthly.toLocaleString(currentLanguage)} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
                         </li>
                       </ul>
                     </div>

@@ -170,20 +170,20 @@
       "name": "Gratis",
       "description": "Para una persona que prueba WA Pro con sus propios chats.",
       "cta": "Añadir a Chrome",
-      "features": "Espacio local primero (sin sincronización en la nube)|Etiquetas de contactos|Respuestas guardadas y plantillas|Respuestas y traducción básicas con IA|Panel y contactos en tu dispositivo",
+      "features": "Espacio local primero (sin sincronización en la nube)|Etiquetas de contactos|Respuestas guardadas y plantillas|Respuestas y traducción básicas con IA|Panel y contactos en tu dispositivo|Con una cuenta: mensajes masivos a 20 destinatarios, 3 veces al día",
       "altCta": "O descarga la app de escritorio"
     },
     "pro": {
       "name": "Pro",
       "description": "Para vendedores con mucho movimiento que hacen campañas y quieren ayuda de IA.",
       "cta": "Empezar prueba gratis",
-      "features": "Todo lo de Gratis|Sincronización en la nube entre dispositivos|Biblioteca de medios en la nube|Campañas masivas y programación|Flujos y reenvío automático|Respuestas, traducción y análisis con IA|Portal de administración del equipo|Soporte prioritario"
+      "features": "Todo lo de Gratis|Sincronización en la nube entre dispositivos|Biblioteca de medios en la nube|Campañas masivas y programación|Flujos y reenvío automático|Respuestas, traducción y análisis con IA|Soporte prioritario"
     },
     "business": {
       "name": "Business",
       "description": "Para equipos que comparten el trabajo en WhatsApp y conectan otras herramientas.",
       "cta": "Empezar con Business",
-      "features": "Todo lo de Pro|Plugins y webhooks|Pasos de integración en Flujos|Credenciales para herramientas conectadas|Conexión con CRM como Zoho|Soporte Business"
+      "features": "Todo lo de Pro|Portal de administración del equipo|Plugins y webhooks|Pasos de integración en Flujos|Credenciales para herramientas conectadas|Conexión con CRM como Zoho|Soporte Business"
     },
     "desktopNote": "¿Prefieres una app?",
     "desktopLink": "Descargar para Windows o macOS",
@@ -198,11 +198,11 @@
       "q4": "¿Podemos conectar nuestras otras herramientas?",
       "a4": "Sí, en Business. Los plugins, los webhooks y los pasos de integración en Flujos conectan los chats con tu CRM, tu sistema de pedidos o tu plataforma de automatización. Pro incluye Flujos y reenvío automático sin estas integraciones.",
       "q5": "¿Cómo funciona la prueba gratis de 14 días de Pro?",
-      "a5": "Los espacios de trabajo nuevos incluyen 14 días de prueba gratis de Pro, con sincronización en la nube, biblioteca de medios en la nube, campañas masivas, Flujos, reenvío automático y 2,000 créditos de IA al mes. Si luego continúas en Gratis, tus contactos y plantillas locales siguen en tu dispositivo.",
+      "a5": "Los espacios de trabajo nuevos incluyen 14 días de prueba gratis de Pro, con sincronización en la nube, biblioteca de medios en la nube, campañas masivas, Flujos, reenvío automático y 2000 créditos de IA al mes. Si luego continúas en Gratis, tus contactos y plantillas locales siguen en tu dispositivo.",
       "q6": "¿Cómo funcionan los créditos de IA mensuales?",
-      "a6": "Cada plan incluye créditos de IA al mes para sugerencias de respuesta, traducción y análisis de conversaciones: 50 créditos/mes en Gratis, 2,000/mes en Pro y 10,000/mes en Business. Los créditos se renuevan cada mes de facturación.",
+      "a6": "Cada plan incluye créditos de IA al mes para sugerencias de respuesta, traducción y análisis de conversaciones: 50 créditos/mes en Gratis, 2000/mes en Pro y 10.000/mes en Business. Cada cuenta extra de Business añade {credits, number} créditos al mes. Los créditos se renuevan el primer día de cada mes (UTC).",
       "q7": "¿Podemos añadir más cuentas de WhatsApp en Business?",
-      "a7": "Sí. Business incluye 3 cuentas de WhatsApp. Cada cuenta extra cuesta {monthly} al mes o {yearly} al año. Puedes añadir cuentas en facturación cuando quieras."
+      "a7": "Sí. Business incluye 3 cuentas de WhatsApp. Cada cuenta extra cuesta {monthly} al mes o {yearly} al año y añade {credits, number} créditos de IA al mes y {storage} de almacenamiento para todo el espacio de trabajo. Puedes añadir cuentas en facturación cuando quieras."
     },
     "closing": {
       "title": "Empieza con el plan gratis",
@@ -224,7 +224,9 @@
       "extraSeatsMonthly": "{count} cuentas de WhatsApp, {price} al mes por cada cuenta extra",
       "extraSeatsYearly": "{count} cuentas de WhatsApp, {price} al año por cada cuenta extra",
       "aiCredits": "{count, number} créditos de IA al mes",
-      "storage": "{size} de almacenamiento"
+      "aiCreditsExtra": "{count, number} créditos de IA al mes, {extra, number} más por cada cuenta extra",
+      "storage": "{size} de almacenamiento",
+      "storageExtra": "{size} de almacenamiento, {extra} más por cada cuenta extra"
     },
     "trial": "Prueba gratis de {days} días",
     "comparison": {
@@ -237,7 +239,11 @@
       "monthlyCell": "{price}/mes",
       "values": {
         "trial14": "Prueba de 14 días",
-        "businessSeats": "3 incluidas, cuenta extra {monthly}/mes o {yearly}/año"
+        "businessSeats": "3 incluidas, cuenta extra {monthly}/mes o {yearly}/año",
+        "credits": "{credits, number}/mes",
+        "businessCredits": "10.000/mes, {credits, number} más por cuenta extra",
+        "businessStorage": "10 GB, {storage} más por cuenta extra",
+        "freeBulk": "20 destinatarios, 3 envíos al día"
       },
       "rows": {
         "price": "Precio (USD)",

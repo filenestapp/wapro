@@ -14,6 +14,7 @@ import StatusBadge from '../components/portal/StatusBadge';
 import TenantSelect from '../components/portal/TenantSelect';
 import {
   BUSINESS_SEATS,
+  EXTRA_SEAT_AMOUNTS,
   EXTRA_SEAT_PRICE,
   MAX_BUSINESS_SEATS,
   businessPrice,
@@ -160,6 +161,11 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
   const price = (amount: number, per: BillingInterval) =>
     t(per === 'year' ? 'billing.price.year' : 'billing.price.month', { price: `$${format.number(amount)}` });
 
+  const extraSeatAmounts = {
+    credits: format.number(EXTRA_SEAT_AMOUNTS.aiCreditsMonthly),
+    storage: storageSize(EXTRA_SEAT_AMOUNTS.storageMb, format.number),
+  };
+
   const factText = ({ id, date, days }: BillingText) => t(id, { days: days ?? 0, date: date ? format.date(date) : '' });
 
   const renderSubscription = (current: SubscriptionSnapshot) => {
@@ -237,7 +243,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
             {t(seats < current.seatLimit ? 'billing.seats.reduce' : 'billing.seats.add')}
           </Button>
         </div>
-        <p className="portal-record__meta">{t('billing.seats.help')}</p>
+        <p className="portal-record__meta">{t('billing.seats.help', extraSeatAmounts)}</p>
         {extra > 0 && (
           <Alert type="warning" showIcon message={t('billing.seats.over', { used: current.seatsUsed, extra })} />
         )}
@@ -305,7 +311,7 @@ const BillingManagement: React.FC<BillingManagementProps> = ({ onSubscription })
         <p className="portal-billing-plan__price">{price(planPrice(plan, interval), interval)}</p>
         <ul>
           <li>{t('billing.plan.seats', { count: plan.seats })}</li>
-          {plan.code === 'business' && <li>{t('billing.plan.extraSeat', { price: price(EXTRA_SEAT_PRICE[interval], interval) })}</li>}
+          {plan.code === 'business' && <li>{t('billing.plan.extraSeat', { price: price(EXTRA_SEAT_PRICE[interval], interval), ...extraSeatAmounts })}</li>}
           <li>{t('billing.plan.credits', { count: format.number(plan.aiCreditsMonthly) })}</li>
           <li>{t('billing.plan.storage', { size: storageSize(plan.storageMb, format.number) })}</li>
           {plan.highlights.map(item => <li key={item}>{t(item)}</li>)}

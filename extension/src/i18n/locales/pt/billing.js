@@ -224,6 +224,7 @@ export default {
   upgradeMoreSeats: "Adicionar uma vaga",
   upgradeBase: "Preço base, {seats} vagas incluídas",
   upgradeExtra: "Vagas extras: {count} × {price}",
+  upgradeExtraAmounts: "Cada vaga extra adiciona {credits} créditos de IA por mês e {storage} de armazenamento para todo o espaço de trabalho.",
   upgradeToday: "Pagamento de hoje",
   upgradeThenMonth: "Depois, por mês",
   upgradeThenYear: "Depois, por ano",

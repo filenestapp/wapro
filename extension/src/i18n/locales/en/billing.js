@@ -224,6 +224,7 @@ export default {
   upgradeMoreSeats: "One seat more",
   upgradeBase: "Base price, {seats} seats included",
   upgradeExtra: "Extra seats: {count} × {price}",
+  upgradeExtraAmounts: "Each extra seat adds {credits} AI credits a month and {storage} of storage for the whole workspace.",
   upgradeToday: "Due today",
   upgradeThenMonth: "Then every month",
   upgradeThenYear: "Then every year",

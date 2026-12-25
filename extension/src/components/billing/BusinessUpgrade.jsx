@@ -4,6 +4,8 @@ import { RadioRow } from './SignUpPlan';
 
 // Contract §1.1. Stripe shows the amounts again before the payment.
 const EXTRA_SEAT_CENTS = { month: 2000, year: 19200 };
+// Contract §2.
+const EXTRA_SEAT_AMOUNTS = { credits: 2000, storage: '2 GB' };
 const MAX_SEATS = 100;
 const PRO_CENTS = { month: 1900, year: 18200 };
 
@@ -21,7 +23,7 @@ const Line = ({ label, value, strong }) => (
 );
 
 /** Interval, seats and price of a Business plan before the Stripe page. */
-export default function BusinessUpgrade({ plan, pro, subscription, trialDays, initialInterval, busy, onSubmit, t }) {
+export default function BusinessUpgrade({ plan, pro, subscription, trialDays, initialInterval, busy, onSubmit, t, currentLanguage }) {
   const paid = hasPaidPro(subscription);
   // Stripe would apply a change from yearly to monthly only when the paid year ends.
   const yearlyOnly = paid && subscription.billingInterval === 'year';
@@ -68,6 +70,7 @@ export default function BusinessUpgrade({ plan, pro, subscription, trialDays, in
           <button type="button" aria-label={t('upgradeMoreSeats')} disabled={seats === MAX_SEATS} onClick={() => change(1)} className={stepButton}><Plus size={14} aria-hidden="true" /></button>
         </div>
       </div>
+      <p className="text-xs text-gray-600 dark:text-gray-300">{t('upgradeExtraAmounts', { ...EXTRA_SEAT_AMOUNTS, credits: EXTRA_SEAT_AMOUNTS.credits.toLocaleString(currentLanguage) })}</p>
       <dl className="space-y-2">
         {paid ? (
           <>
