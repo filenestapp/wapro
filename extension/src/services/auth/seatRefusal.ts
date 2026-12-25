@@ -10,6 +10,15 @@ export const isSeatRefusalKey = (key?: string): boolean => Object.values(NOTICE_
 export const seatRefusalKey = (error: unknown): string | undefined =>
   NOTICE_KEYS[String((error as { code?: unknown } | null)?.code)];
 
+// A missing response (including a browser abort) is not a credential rejection.
+export function isTemporaryBindFailure(error: unknown): boolean {
+  const failure = error as { status?: number; code?: string | number } | null;
+  if (failure?.code === 'SEAT_LIMIT_REACHED' || failure?.code === 'EMAIL_VERIFICATION_REQUIRED') return false;
+  const status = failure?.status ?? Number(failure?.code);
+  // Only a definitive client rejection should enter the existing denial path.
+  return !(status >= 400 && status < 500) || status === 408 || status === 429;
+}
+
 export interface SeatQuestion {
   /** The number that would take the seat, as WhatsApp names it. */
   externalId: string;

@@ -101,8 +101,8 @@ class ScheduledCampaignManager {
     }
 
     private async processClaimedCampaign(id: string) {
-            // It waits for the connection, and until the account is connected to the number.
-            if (isOffline() || !authService.isNumberConfirmed()) return;
+            // It waits for the connection, and while it is open whether the account is connected to the number.
+            if (isOffline() || authService.isWaitingForNumber()) return;
             const session = captureBulkSession();
             // Re-read: another panel or an earlier pass may have started or changed it.
             const campaign = await campaignService.get(id).catch(() => null);

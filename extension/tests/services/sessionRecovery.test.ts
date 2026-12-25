@@ -245,7 +245,10 @@ describe('commercial startup during an API outage', () => {
       fetchMock.mockResolvedValueOnce(bound());
       await appStartupManager.initialize(seat);
       expect(run).toHaveBeenCalledOnce();
+      const stop = vi.spyOn(workflowSchedulerService, 'stop');
       appStartupManager.waitForSeat({ externalId: seat.id, phone: '1' });
+      // The scheduler waits by itself. Stopped here, a check that is running would start it again.
+      expect(stop).not.toHaveBeenCalled();
       expect(await networkManager.checkNetworkStatus()).toBe(false);
       // The network comes back, but only the answer decides.
       const recovery = vi.spyOn(manager, 'handleNetworkRecovery').mockResolvedValue(undefined);
@@ -283,6 +286,123 @@ describe('commercial startup during an API outage', () => {
       manager.watchSessionChanges();
       await yes();
       expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('what runs by schedule', () => {
+    const waits = () => authService.isWaitingForNumber();
+    const signIn = async () => {
+      localStorage.clear();
+      fetchMock.mockResolvedValueOnce(http(200, { guest: true }));
+      await appStartupManager.initialize(seat);
+      expect(waits()).toBe(false);
+      fetchMock.mockResolvedValueOnce(bound());
+      await authService.login({ email: 'one@example.invalid', password: 'fixture' });
+      expect(waits()).toBe(true);
+      authService.stopPermissionsUpdate();
+      fetchMock.mockClear();
+    };
+    const full = () => http(402, {}, 'SEAT_LIMIT_REACHED');
+
+    it('waits from the moment a saved sign-in is loaded', () => {
+      expect(waits()).toBe(false);
+      authService.restoreSession(seat.id);
+      expect(waits()).toBe(true);
+    });
+
+    it('leaves the tries to the start, when that is still trying', async () => {
+      await appStartupManager.initialize(seat);
+      appStartupManager.keepConnecting();
+      await tick();
+      expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+    });
+
+    it('waits during an outage, and no longer after a full workspace', async () => {
+      await appStartupManager.initialize(seat);
+      expect(waits()).toBe(true);
+      fetchMock.mockResolvedValueOnce(full()).mockResolvedValueOnce(http(200, { guest: true }));
+      await tick();
+      expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp', 'identify']);
+      expect(waits()).toBe(false);
+      expect(authService.isNumberConfirmed()).toBe(false);
+    });
+
+    it('goes on at the start of a full workspace', async () => {
+      fetchMock.mockResolvedValueOnce(full()).mockResolvedValueOnce(http(200, { guest: true }));
+      await appStartupManager.initialize(seat);
+      expect(waits()).toBe(false);
+    });
+
+    it('waits for the answer to a sign-in, and goes on when the workspace is full', async () => {
+      await signIn();
+      fetchMock.mockResolvedValueOnce(Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED' }, { status: 409 }));
+      await expect(authService.bindWhatsApp(seat as any)).rejects.toMatchObject({ code: 'SEAT_CONFIRMATION_REQUIRED' });
+      expect(waits()).toBe(true);
+      fetchMock.mockResolvedValueOnce(full());
+      await expect(authService.bindWhatsApp(seat as any)).rejects.toMatchObject({ code: 'SEAT_LIMIT_REACHED' });
+      expect(waits()).toBe(false);
+      expect(authService.isNumberConfirmed()).toBe(false);
+      expect(authService.isAuthenticated()).toBe(true);
+    });
+
+    it('a refusal of the sign-in before does not end the wait of a newer one', async () => {
+      await signIn();
+      let finish!: (value: Response) => void;
+      fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
+      const old = authService.bindWhatsApp(seat as any).catch(error => error);
+      fetchMock.mockResolvedValueOnce(bound());
+      await authService.login({ email: 'one@example.invalid', password: 'fixture' });
+      finish(full());
+      await old;
+      expect(waits()).toBe(true);
+    });
+
+    it('a sign-in that was not connected is tried again until it is', async () => {
+      await signIn();
+      vi.mocked(whatsappService.getCurrentUser).mockResolvedValueOnce(null as any);
+      appStartupManager.keepConnecting();
+      appStartupManager.keepConnecting();
+      await tick();
+      expect(calls()).toEqual([]);
+      await tick();
+      expect(calls()).toEqual(['bind-whatsapp']);
+      expect(waits()).toBe(true);
+      fetchMock.mockResolvedValueOnce(bound());
+      await tick();
+      expect(authService.isNumberConfirmed()).toBe(true);
+      expect(waits()).toBe(false);
+      await tick();
+      expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
+    });
+
+    it.each([
+      ['a full workspace', full, true, []],
+      ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), false, ['authSeatDisabled']],
+      ['an ended sign-in', () => http(401), false, []],
+      ['the question', () => Response.json({ code: 'SEAT_CONFIRMATION_REQUIRED' }, { status: 409 }), true, ['question']],
+    ])('trying again ends with %s', async (_, answer, signedIn, opens) => {
+      const opened: string[] = [];
+      const onOpen = (event: Event) => { const { detail } = event as CustomEvent; opened.push(detail.seatQuestion ? 'question' : detail.noticeKey); };
+      await signIn();
+      window.addEventListener('billing:open-auth', onOpen);
+      fetchMock.mockImplementation(async () => answer());
+      appStartupManager.keepConnecting();
+      await tick();
+      await tick();
+      window.removeEventListener('billing:open-auth', onOpen);
+      expect(calls()).toEqual(['bind-whatsapp']);
+      expect(authService.isAuthenticated()).toBe(signedIn);
+      expect(opened).toEqual(opens);
+    });
+
+    it.each([
+      ['a sign-out', () => authService.logout()], ['the end of the panel', () => manager.cleanupStartupListeners()],
+    ])('is not tried again after %s', async (_, end) => {
+      await signIn();
+      appStartupManager.keepConnecting();
+      end();
+      await tick();
+      expect(calls()).toEqual([]);
     });
   });
 

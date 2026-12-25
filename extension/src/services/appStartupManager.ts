@@ -30,7 +30,7 @@ import { rememberAccount } from './lastAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
-import { askForSeat, seatQuestion, seatRefusalKey, type SeatQuestion } from './auth/seatRefusal';
+import { askForSeat, isTemporaryBindFailure, seatQuestion, seatRefusalKey, type SeatQuestion } from './auth/seatRefusal';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 
@@ -40,15 +40,6 @@ interface PendingSeat {
   externalId: string;
   locale?: string;
   generation: number;
-}
-
-// A missing response (including a browser abort) is not a credential rejection.
-function isTemporaryBindFailure(error: unknown): boolean {
-  const failure = error as { status?: number; code?: string | number } | null;
-  if (failure?.code === 'SEAT_LIMIT_REACHED' || failure?.code === 'EMAIL_VERIFICATION_REQUIRED') return false;
-  const status = failure?.status ?? Number(failure?.code);
-  // Only a definitive client rejection should enter the existing denial path.
-  return !(status >= 400 && status < 500) || status === 408 || status === 429;
 }
 
 export type ModuleSyncStatus = 'succeeded' | 'failed' | 'skipped';
@@ -135,6 +126,7 @@ class AppStartupManager {
   // The session (see authService.getSessionGeneration) whose person is asked about a further seat.
   private askedGeneration?: number;
   private monitoring = false;
+  private connecting?: ReturnType<typeof setTimeout>;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
@@ -341,6 +333,35 @@ class AppStartupManager {
     askForSeat(question);
   }
 
+  /** Connects a sign-in of this panel to the number later, when the dialog could not. It ends with any answer. */
+  keepConnecting(): void {
+    clearTimeout(this.connecting);
+    const generation = authService.getSessionGeneration();
+    const current = () => this.isCurrentSession(generation) && authService.isWaitingForNumber() && !this.pendingSeat && !this.isWaitingForSeat();
+    if (!current()) return;
+    this.connecting = setTimeout(async () => {
+      const user = current() && await whatsappService.getCurrentUser(true).catch(() => null);
+      if (!current()) return;
+      if (user && user.id) {
+        try {
+          await authService.bindWhatsApp(user, undefined, { isCurrent: current });
+        } catch (error) {
+          if (!this.isCurrentSession(generation)) return;
+          const question = seatQuestion(error, user);
+          if (question) {
+            this.waitForSeat(question);
+          } else if (!isTemporaryBindFailure(error) && (error as { code?: unknown })?.code !== 'SEAT_LIMIT_REACHED') {
+            // As at the start: this account cannot be used with the open number, or its sign-in is over.
+            authService.logout();
+            const noticeKey = seatRefusalKey(error);
+            if (noticeKey) window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
+          }
+        }
+      }
+      this.keepConnecting();
+    }, 30_000);
+  }
+
   isWaitingForSeat(): boolean {
     return this.askedGeneration !== undefined && this.askedGeneration === authService.getSessionGeneration();
   }
@@ -460,6 +481,7 @@ class AppStartupManager {
     this.pendingSeat = undefined;
     this.askedGeneration = undefined;
     this.monitoring = false;
+    clearTimeout(this.connecting);
     while (this.startupCleanupTasks.length > 0) {
       const cleanup = this.startupCleanupTasks.pop();
       cleanup?.();

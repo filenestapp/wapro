@@ -17,6 +17,7 @@ import {
   getCachedSubscriptionSnapshot,
   type SubscriptionSnapshot,
 } from './billingService';
+import { isTemporaryBindFailure } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
 
 const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
@@ -237,6 +238,8 @@ export const authService = {
   _permissionRequest: 0,
   // Whether the server has connected this session to the open WhatsApp number.
   _numberConfirmed: true,
+  // Whether that is still open: from the sign-in or the start until the server has answered with yes or no.
+  _waitingForNumber: false,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -268,6 +271,11 @@ export const authService = {
     return this._numberConfirmed;
   },
 
+  /** What runs by schedule waits so long. After a final no, such as a full workspace, it runs on this device as before. */
+  isWaitingForNumber(): boolean {
+    return this._waitingForNumber;
+  },
+
   _applyAuthenticatedSession(data: IdentifyUserResponse, startupManaged = false, numberConfirmed = true): IdentifyUserResponse {
     if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
       throw new Error('Unexpected sign-in response');
@@ -277,6 +285,7 @@ export const authService = {
     }
     this._sessionGeneration += 1;
     this._numberConfirmed = numberConfirmed;
+    this._waitingForNumber = !numberConfirmed;
     const role = normalizeExtensionPermissions(data.permissions);
     if (!data.guest) onlineGrants.set(data, role);
     const normalizedPerms = data.subscription ? limitToPlan(role, data, data.subscription) : role;
@@ -367,6 +376,7 @@ export const authService = {
     if (!session) return;
     this._state.isOnline = false;
     this._numberConfirmed = false;
+    this._waitingForNumber = true;
     onlineGrants.delete(session);
     this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
@@ -401,6 +411,7 @@ export const authService = {
         this._state.userId = parsed?.user?.id || 0;
         this._state.isAuthenticated = true;
         this._numberConfirmed = false;
+        this._waitingForNumber = true;
         this._emitPermissionsUpdated(permissions);
         this._emitSessionChanged();
       }
@@ -602,6 +613,11 @@ export const authService = {
         profileImage: currentUser.profilePicThumb,
         ...(options?.confirmNewSeat ? { confirmNewSeat: true as const } : {}),
       },
+    }).catch((error) => {
+      if (generation === this._sessionGeneration && !isTemporaryBindFailure(error) && error?.code !== 'SEAT_CONFIRMATION_REQUIRED') {
+        this._waitingForNumber = false;
+      }
+      throw error;
     });
     if (!response.data) {
       throw new Error('WhatsApp binding response was empty');
@@ -623,6 +639,7 @@ export const authService = {
   logout(options?: { startupManaged: boolean }): void {
     this._sessionGeneration += 1;
     this._numberConfirmed = true;
+    this._waitingForNumber = false;
     this.stopPermissionsUpdate();
     apiClient.setAuthToken(null);
     apiClient.setRefreshToken(null);

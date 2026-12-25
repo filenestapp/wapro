@@ -497,7 +497,7 @@ class TodoSchedulerService {
       }
 
       // It waits for the answer, and is still due then.
-      if (!authService.isNumberConfirmed()) {
+      if (authService.isWaitingForNumber()) {
         return true;
       }
 

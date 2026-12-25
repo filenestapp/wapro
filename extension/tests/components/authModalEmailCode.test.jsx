@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
+import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
@@ -492,6 +493,29 @@ describe('AuthModal email code, reset and Google', () => {
       await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
       expect(confirmations()).toEqual([true]);
     });
+  });
+
+  it.each(['the number is not known', 'connecting failed and the dialog was closed'])('goes on connecting later when %s', async (why) => {
+    const later = vi.spyOn(appStartupManager, 'keepConnecting').mockImplementation(() => {});
+    const failed = why.startsWith('connecting');
+    vi.spyOn(authService, 'login').mockResolvedValue({});
+    if (failed) {
+      vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580001111@c.us' });
+      vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new Error('timeout'));
+    }
+    renderModal();
+    open({ mode: 'login' });
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
+    if (failed) {
+      await screen.findByRole('button', { name: 'Retry WhatsApp connection' });
+      // The person can try again there.
+      expect(later).not.toHaveBeenCalled();
+      fireEvent.keyDown(window, { key: 'Escape' });
+    }
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(later).toHaveBeenCalledOnce();
   });
 
   it('drops the notice of a refused number at the next attempt and on the other tab', async () => {

@@ -24,6 +24,7 @@ import {
   CodeInput, EMAIL_PATTERN, INPUT_CLASS, LABEL_CLASS, SignUpCodeStep, forgetSignUpCode, requestSignUpCode,
 } from './emailCode';
 import SignUpPlan from './SignUpPlan';
+import { appStartupManager } from '../../services/appStartupManager';
 import { isSeatRefusalKey, seatQuestion, seatRefusalKey } from '../../services/auth/seatRefusal';
 
 const CODE_PATTERN = /^\d{6}$/;
@@ -218,6 +219,8 @@ const AuthModal = () => {
     setGoogleBusy(false);
     resetFields();
     setIsOpen(false);
+    // Without the dialog nobody would try again.
+    appStartupManager.keepConnecting();
     const signedIn = noPayment && authService.isAuthenticated();
     window.dispatchEvent(new Event(signedIn ? 'auth:dialog-signed-in' : 'auth:dialog-dismissed'));
   };
@@ -366,6 +369,8 @@ const AuthModal = () => {
           }
           return;
         }
+      } else {
+        appStartupManager.keepConnecting();
       }
     } finally {
       bindingRef.current = false;

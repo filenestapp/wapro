@@ -863,10 +863,27 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(sentTo).toEqual(['111@c.us']);
     });
 
+    it.each(['schedule', 'todo'])('a due %s that the plan refuses is not marked while the answer is open', async (entry) => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'free'), false, false);
+      const pastDue = new Date(Date.now() - 60_000).toISOString();
+      await seedAction(wsA, 'flow-refused', { customMessage: 'Hello', ...(entry === 'schedule' ? { schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } } : {}) });
+      const db = getDatabaseForUser(wsA);
+      if (entry === 'todo') await seedDueWorkflowTodo(wsA, 'todo-refused', 'flow-refused');
+      const marked = async () => entry === 'todo' ? Boolean((await db.todos.get('todo-refused'))?.executionError)
+        : JSON.parse(String((await db.actions.get('flow-refused'))?.action)).schedule.nextRunAt !== pastDue;
+      const check = () => entry === 'schedule' ? workflowSchedulerService.checkAndExecuteWorkflows() : todoSchedulerService.checkAndExecuteTodos();
+      await check();
+      expect(await marked()).toBe(false);
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'free'));
+      await check();
+      expect(await marked()).toBe(true);
+    });
+
     it('all due Flows wait when the question comes while the first one runs', async () => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       const pastDue = new Date(Date.now() - 60_000).toISOString();
-      for (const id of ['flow-a', 'flow-b']) await seedAction(wsA, id, { customMessage: 'Hello', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
+      // Shared Flows, because these do not wait for the plan.
+      for (const id of ['flow-a', 'flow-b']) await seedAction(wsA, id, { customMessage: 'Hello', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } }, { isDefault: true });
       const run = vi.spyOn(workflowService, 'executeWorkflow').mockImplementation(async () => {
         authService.keepSessionOffline('1@c.us');
         return { code: 0, message: '' } as any;

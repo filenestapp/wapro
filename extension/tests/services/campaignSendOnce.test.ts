@@ -221,16 +221,18 @@ describe('a campaign', () => {
 
   it.each([
     ['the connection', () => vi.spyOn(navigator, 'onLine', 'get')],
-    ['the answer', () => vi.spyOn(authService, 'isNumberConfirmed')],
-  ])('that is scheduled waits for %s', async (_, watch) => {
-    await plan({ status: 'scheduled', scheduledAt: new Date(Date.now() - 1000) })
-    const online = watch().mockReturnValue(false)
+    ['the answer', () => vi.spyOn(authService, 'isWaitingForNumber')],
+  ])('that is scheduled waits for %s, and is sent once afterwards', async (missing, watch) => {
+    await plan({ status: 'scheduled', scheduledAt: new Date(Date.now() - 1000), contactIds: contacts.slice(0, 1), contactResults: [] })
+    const watched = watch().mockReturnValue(missing === 'the answer')
     await new ScheduledCampaignManager().checkScheduledCampaigns()
     expect((await read()).status).toBe('scheduled')
-    online.mockReturnValue(true)
-    vi.spyOn(CampaignRun.prototype, 'claim').mockResolvedValue(null)
+    expect(sent).toEqual([])
+    watched.mockReturnValue(missing !== 'the answer')
     await new ScheduledCampaignManager().checkScheduledCampaigns()
-    expect(CampaignRun.prototype.claim).toHaveBeenCalledOnce()
+    await new ScheduledCampaignManager().checkScheduledCampaigns()
+    await vi.waitFor(async () => expect((await read()).status).toBe('completed'))
+    expect(sent).toEqual(contacts.slice(0, 1))
   })
 
   it('that is scheduled is not sent if it is cancelled right before it is claimed', async () => {
