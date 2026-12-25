@@ -28,6 +28,8 @@ export interface CompanionData {
   leftNote?: string;
   /** Missing without the right to see to-dos. */
   followUps?: CompanionFollowUp[];
+  /** Blocked in WhatsApp. */
+  blocked?: boolean;
 }
 
 export interface FollowUpChange {

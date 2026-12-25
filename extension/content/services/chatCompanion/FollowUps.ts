@@ -16,8 +16,10 @@ export interface FollowUpDraft {
   time: string;
   /** The time that is stored. */
   storedTime?: string;
+  /** Another time was sent, and nobody knows whether it is stored. */
+  timeSent?: boolean;
   /** What was sent last. */
-  sent?: { title: string; time: string; text: string };
+  sent?: { title: string; time: string; change: FollowUpChange };
 }
 
 /** By customer. The last one is in the form, the others come back after it. */
@@ -29,13 +31,17 @@ function drop(drafts: Drafts, contactId: string, draft: FollowUpDraft): void {
   else drafts.delete(contactId);
 }
 
-/** It is saved. What was typed since stays in the form. */
-export function settleDraft(drafts: Drafts, contactId: string, id: string): void {
-  const draft = drafts.get(contactId)?.find(other => other.id === id);
-  if (!draft?.sent) return;
+/** This change is saved. What was typed since stays in the form. */
+export function settleDraft(drafts: Drafts, contactId: string, change: FollowUpChange): void {
+  const draft = drafts.get(contactId)?.find(other => other.id === change.id);
+  // Something newer was sent. Its own answer counts.
+  if (draft?.sent?.change !== change) return;
   const { title, time } = draft.sent;
   if (draft.title === title && draft.time === time) drop(drafts, contactId, draft);
-  else if (!draft.isNew) draft.storedTime = time;
+  else {
+    draft.storedTime = time;
+    draft.timeSent = false;
+  }
 }
 
 export interface FollowUpsHost {
@@ -62,6 +68,7 @@ export class FollowUps {
   private undo = element('div', 'wa-pro-companion-undo');
   private form: HTMLFormElement | null = null;
   private formDraft: FollowUpDraft | null = null;
+  private fitForm = () => {};
   private items: CompanionFollowUp[] = [];
   private undoTimer?: ReturnType<typeof setTimeout>;
   private shownTimes = '';
@@ -82,14 +89,24 @@ export class FollowUps {
   }
 
   update(items: CompanionFollowUp[]): void {
-    this.items = items;
-    // The answer to a save can be late or missing.
-    for (const { id, isNew, sent } of [...this.drafts]) {
-      if (isNew && sent && items.some(item => item.id === id && item.title === sent.text)) settleDraft(this.host.drafts, this.contactId, id);
+    for (const draft of [...this.drafts]) {
+      const item = items.find(({ id }) => id === draft.id);
+      const change = draft.sent?.change;
+      // The answer to a save can be late or missing.
+      if (draft.isNew && change && item?.title === change.title && item?.due === change.due) settleDraft(this.host.drafts, this.contactId, change);
+      // It was completed or deleted.
+      else if (!draft.isNew && !item) drop(this.host.drafts, this.contactId, draft);
     }
     this.checkForm();
+    if (this.formDraft && !this.formDraft.isNew && !items.some(({ id }) => id === this.formDraft!.id)) this.closeForm();
     const title = this.form?.querySelector('textarea');
     if (title) title.placeholder = this.defaultTitle();
+    this.fitForm();
+    this.show(items);
+  }
+
+  private show(items: CompanionFollowUp[]): void {
+    this.items = items;
     this.shownTimes = this.times();
     const focused = this.list.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.focus : undefined;
     this.list.replaceChildren(...items.map(item => this.row(item)));
@@ -102,7 +119,7 @@ export class FollowUps {
 
   /** Time goes on: a reminder gets due while the chat stays open. */
   tick(): void {
-    if (this.times() !== this.shownTimes) this.update(this.items);
+    if (this.times() !== this.shownTimes) this.show(this.items);
   }
 
   private times(): string {
@@ -142,7 +159,7 @@ export class FollowUps {
   }
 
   private async complete(item: CompanionFollowUp): Promise<void> {
-    this.update(this.items.filter(other => other.id !== item.id));
+    this.show(this.items.filter(other => other.id !== item.id));
     clearTimeout(this.undoTimer);
     this.undo.replaceChildren();
     try {
@@ -176,7 +193,7 @@ export class FollowUps {
     return name ? t('companionFollowUpTitle').replace('{0}', () => name) : t('companionFollowUps');
   }
 
-  /** Closes the form of a reminder that is saved. */
+  /** Closes the form of a reminder that is saved or gone. */
   checkForm(): void {
     if (this.formDraft?.sent && !this.drafts.includes(this.formDraft)) this.closeForm();
   }
@@ -200,7 +217,8 @@ export class FollowUps {
     // A to-do can have more than one line.
     const title = element('textarea', '');
     title.rows = 1;
-    title.maxLength = MAX_TITLE;
+    // One from the to-do page can be longer.
+    title.maxLength = Math.max(MAX_TITLE, draft.title.length);
     title.value = draft.title;
     title.placeholder = this.defaultTitle();
     title.setAttribute('aria-label', t('companionFollowUpWhat'));
@@ -244,7 +262,8 @@ export class FollowUps {
     title.addEventListener('keydown', event => {
       if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
       event.preventDefault();
-      form.requestSubmit();
+      // The key that opened the form can still be down.
+      if (!event.repeat) form.requestSubmit();
     });
     time.addEventListener('input', timeChanged);
 
@@ -269,11 +288,12 @@ export class FollowUps {
       const due = time.value ? +new Date(time.value) : NaN;
       // Somebody can correct the text of a reminder that is late already.
       const sameTime = !draft.isNew && time.value === draft.storedTime;
-      if (sameTime && !draft.newTitle) {
+      if (sameTime && !draft.timeSent && !draft.newTitle) {
         cancel();
         return;
       }
-      if (!sameTime && !(due > Date.now())) {
+      // Without a time only if it had none and none was sent: a time that is sent cannot be taken back.
+      if (sameTime ? draft.timeSent && Number.isNaN(due) : !(due > Date.now())) {
         error.textContent = t('companionTimePassed');
         time.setAttribute('aria-invalid', 'true');
         time.setAttribute('aria-describedby', error.id);
@@ -282,18 +302,21 @@ export class FollowUps {
       }
       save.disabled = true;
       const text = title.value.trim() || title.placeholder;
-      draft.sent = { title: draft.title, time: draft.time, text };
-      keep();
-      const again = () => { save.disabled = false; };
-      void this.host.save({
+      const change: FollowUpChange = {
         id: draft.id,
         ...(draft.isNew && { isNew: true }),
         ...((draft.isNew || draft.newTitle) && { title: text }),
-        ...(!sameTime && { due }),
-      }).then(again, again);
+        ...((!sameTime || draft.timeSent) && { due }),
+      };
+      draft.sent = { title: draft.title, time: draft.time, change };
+      draft.timeSent = change.due !== undefined;
+      keep();
+      const again = () => { save.disabled = false; };
+      void this.host.save(change).then(again, again);
     });
     this.form = form;
     this.formDraft = draft;
+    this.fitForm = fit;
     this.list.before(form);
     fit();
     if (this.addButton) this.addButton.hidden = true;
@@ -307,6 +330,7 @@ export class FollowUps {
     this.form?.remove();
     this.form = null;
     this.formDraft = null;
+    this.fitForm = () => {};
     if (this.addButton) this.addButton.hidden = false;
   }
 

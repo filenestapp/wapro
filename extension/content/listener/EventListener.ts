@@ -35,6 +35,7 @@ export class EventListener {
     this.WAPro = WAPro;
     this.currentUser = currentUser;
     AutoReplyService.getInstance().setWAPro(WAPro);
+    ChatCompanionUI.getInstance().setWAPro(WAPro);
     AutoReplyService.getInstance().setMainUI(this.mainUI);
     MessageForwardingService.getInstance().initialize(WAPro, currentUser);
   }
@@ -143,6 +144,8 @@ export class EventListener {
           }
 
           this.mainUI.updateLanguageUI();
+          // A panel sends its settings along when it has started, and when it goes on after it was covered.
+          if (message.payload.btnConfig) ChatCompanionUI.getInstance().onPanelStarted();
           ChatCompanionUI.getInstance().onPanelReady();
           if (message.payload.pendingCount !== undefined) {
             this.mainUI.updateTodoBadge(message.payload.pendingCount, message.payload?.overdueCount || 0);
@@ -191,6 +194,7 @@ export class EventListener {
           }, 300);
           break;
         case 'NEW_MESSAGE_EVENT':
+          ChatCompanionUI.getInstance().onNewMessage();
           await MessageForwardingService.getInstance().handleNewMessage(message.payload?.message || {});
           await MessageService.getInstance().setWAPro(this.WAPro).handleNewMessage(message);
           break;

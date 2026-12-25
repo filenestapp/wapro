@@ -28,6 +28,15 @@ const bundle = await build({
     const known = [{ name: '批发', color: '#5B3BEA' }, { name: '需要发票' }, { name: '老客户', color: '#0A7A55' }];
     const main = MainUI.getInstance();
     const companion = ChatCompanionUI.getInstance();
+    window.sent = [];
+    Object.assign(companion.desk.host, {
+      hasBotInfo: async () => true,
+      write: async () => ({ text: '有的，蓝色托特包还有现货。\\n今天下单的话，周四可以送到宿舍楼下。需要我帮你留一个吗？', basis: '1' }),
+      fill: async () => 'aiDraftOccupied',
+      send: async (id, text) => { window.sent.push([id, text]); return true; },
+      isOpen: async () => true,
+      lastMessage: async () => ({ id: window.last || '1', mine: false }),
+    });
     main.setAppReady(true);
     window.saved = [];
     let count = 0;
@@ -82,13 +91,13 @@ try {
   const box = selector => page.locator(selector).boundingBox();
   const root = page.locator('.wa-pro-companion');
   const fits = async where => assert.deepEqual(await page.evaluate(() =>
-    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option, .wa-pro-companion-follow-up, .wa-pro-companion-form, .wa-pro-companion-form input[type="datetime-local"], .wa-pro-companion-choice, .wa-pro-companion-secondary')]
+    [...document.querySelectorAll('.wa-pro-companion, .wa-pro-companion-body, .wa-pro-companion-tag, .wa-pro-companion-add, .wa-pro-companion-link, .wa-pro-companion-primary, .wa-pro-companion-option, .wa-pro-companion-follow-up, .wa-pro-companion-form, .wa-pro-companion-form input[type="datetime-local"], .wa-pro-companion-choice, .wa-pro-companion-secondary, .wa-pro-companion-reply, .wa-pro-companion-actions')]
       .filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), [], where);
 
   // No chat: the page has its full width.
   assert.equal((await box('#app')).width, 1440);
   await page.evaluate(() => { window.language('zh'); window.openChat('a@c.us'); });
-  await root.locator('textarea').waitFor();
+  await root.locator('.wa-pro-companion-note textarea').waitFor();
   for (const width of [1280, 1440, 1920]) {
     await page.setViewportSize({ width, height: 800 });
     // The page hears about its new size a moment later.
@@ -125,7 +134,7 @@ try {
   await page.keyboard.press('Enter');
   await page.keyboard.press('Escape');
   assert.equal(await root.locator('.wa-pro-companion-tag').count(), 4);
-  await root.locator('textarea').focus();
+  await root.locator('.wa-pro-companion-note textarea').focus();
   await page.keyboard.press('ControlOrMeta+a');
   await page.keyboard.type('new note');
   await page.waitForFunction(() => window.saved.length === 2);
@@ -153,15 +162,50 @@ try {
   await shot('reminders');
   await page.setViewportSize({ width: 1440, height: 800 });
 
+  // A suggested reply with the keyboard only. Nothing goes out before "send".
+  const reply = root.locator('.wa-pro-companion-reply');
+  await page.evaluate(() => { document.querySelector('.wa-pro-companion-body').scrollTop = 0; });
+  await reply.locator('[data-act="write"]').press('Enter');
+  await reply.locator('textarea').waitFor();
+  assert.equal(await page.evaluate(() => document.activeElement === document.querySelector('.wa-pro-companion-reply textarea')), true);
+  await page.keyboard.press('End');
+  await page.keyboard.type('！');
+  await fits('reply');
+  await shot('reply');
+  await page.waitForTimeout(700);
+  await reply.locator('[data-act="fill"]').click();
+  await reply.getByText('输入框里已经有文字').waitFor();
+  await reply.locator('[data-act="write"]').click();
+  await reply.getByText('这会替换你改过的文字').waitFor();
+  await fits('replace');
+  await shot('reply-replace');
+  await reply.locator('[data-act="keep"]').click();
+  await page.waitForTimeout(700);
+  await page.evaluate(() => { window.last = '2'; });
+  await reply.locator('[data-act="send"]').click();
+  await reply.getByText('仍然发送').waitFor();
+  await fits('newer');
+  await shot('reply-newer');
+  assert.deepEqual(await page.evaluate(() => window.sent), []);
+  await page.waitForTimeout(700);
+  await reply.locator('[data-act="send"]').press('Enter');
+  await reply.getByText('已发送').waitFor();
+  assert.equal((await page.evaluate(() => window.sent)).length, 1);
+  await shot('reply-sent');
+
   // Another customer with long words, in every language.
   await page.evaluate(() => window.openChat('b@c.us'));
-  await root.locator('textarea').waitFor();
-  assert.equal(await root.locator('textarea').inputValue(), '');
+  await root.locator('.wa-pro-companion-note textarea').waitFor();
+  assert.equal(await root.locator('.wa-pro-companion-note textarea').inputValue(), '');
   assert.deepEqual(await page.evaluate(() => window.saved.at(-1).contactId), 'a@c.us');
   for (const language of ['en', 'es', 'pt', 'ja', 'ko', 'zh']) {
     await page.evaluate(value => window.language(value), language);
     await fits(language);
     await shot(`long-${language}`);
+    await reply.locator('[data-act="write"]').click();
+    await reply.locator('textarea').waitFor();
+    await fits(`${language}, reply`);
+    await shot(`reply-${language}`);
     await root.locator('.wa-pro-companion-time').click();
     await fits(`${language}, form`);
     await page.keyboard.press('Escape');
@@ -174,7 +218,7 @@ try {
   }
 
   await page.evaluate(() => { document.documentElement.className = 'dark'; window.openChat('a@c.us'); });
-  await root.locator('textarea').waitFor();
+  await root.locator('.wa-pro-companion-note textarea').waitFor();
   await page.setViewportSize({ width: 1440, height: 1100 });
   await shot('dark');
   await page.setViewportSize({ width: 1440, height: 800 });
@@ -216,7 +260,7 @@ try {
   assert.equal(await mode(), 'beside');
   assert.equal(await page.locator('[data-wa-pro-column]').count(), 0);
   assert.ok((await box('#main')).x + (await box('#main')).width <= (await root.boundingBox()).x + 1);
-  console.log('Chat companion: layout, contact info, keyboard, reminders, languages, dark, collapsed, small window and RTL passed.');
+  console.log('Chat companion: layout, contact info, keyboard, reminders, suggested reply, languages, dark, collapsed, small window and RTL passed.');
 } finally {
   await browser.close();
 }

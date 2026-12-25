@@ -6,6 +6,7 @@ import { toast } from '../../utils/toastUtils';
 import { postMessageToWindow } from '../../utils/utils';
 import { createWAProMark, ensureWAProUI } from '../../utils/waProUI';
 import { PermissionService } from '../PermissionService';
+import type { WAProService } from '../WAProService';
 import { t } from '../i18nService';
 import { isPanelCovered } from '../panelCover';
 import { MainUI } from '../ui/MainUI';
@@ -14,6 +15,9 @@ import { CompanionLayout, currentMode, prefersOpen, savePreference, type Compani
 import { button, element } from './dom';
 import { dueText, FollowUps, type FollowUpDraft, settleDraft } from './FollowUps';
 import { NoteKeeper, type NoteState } from './noteKeeper';
+import { ReplyDesk } from './replyDesk';
+import { createReplyHost } from './replyHost';
+import { SuggestedReply } from './SuggestedReply';
 import { TagEditor } from './TagEditor';
 
 const STYLE_ID = 'wa-pro-companion-styles';
@@ -77,8 +81,20 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
   private body: HTMLElement | null = null;
   private shownRights = '';
   private shownNext = 'null';
+  private shownBlocked = false;
   private tagEditor: TagEditor | null = null;
   private followUps: FollowUps | null = null;
+  private reply: SuggestedReply | null = null;
+  private wa?: WAProService;
+  private desk = new ReplyDesk({
+    ...createReplyHost(() => {
+      if (!this.wa) throw new Error('WhatsApp is not ready');
+      return this.wa;
+    }),
+    onChange: chatId => {
+      if (chatId === this.chatId) this.reply?.update();
+    },
+  });
   private followUpDrafts = new Map<string, FollowUpDraft[]>();
   private noteBox: HTMLTextAreaElement | null = null;
   private noteStatus: HTMLElement | null = null;
@@ -90,6 +106,11 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
 
   constructor() {
     super();
+  }
+
+  /** How WhatsApp is asked from here. */
+  public setWAPro(wa: WAProService): void {
+    this.wa = wa;
   }
 
   // ---------- The open chat ----------
@@ -126,6 +147,11 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     this.updateMode();
     clearInterval(this.checkTimer);
     this.checkTimer = undefined;
+  }
+
+  /** The panel has started, maybe again. Then it does not answer any more what it was asked before. */
+  public onPanelStarted(): void {
+    this.desk.stopWriting();
   }
 
   /** The panel has started, or the rights or the account have changed. */
@@ -169,6 +195,11 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     return PermissionService.getInstance().hasOperation('contacts:update');
   }
 
+  /** Somebody has written in some chat. One person can have two IDs, so the open chat itself is asked. */
+  public onNewMessage(): void {
+    if (this.chatId) void this.desk.onNewMessage(this.chatId);
+  }
+
   /** The tags of the open chat, as they are now. */
   public getTags(chatId: string): string[] | undefined {
     return this.data?.contactId === chatId ? this.data.tags.map(tag => tag.name) : undefined;
@@ -183,6 +214,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
   private forgetTexts(): void {
     this.notes.forgetAll();
     this.followUpDrafts.clear();
+    this.desk.forgetAll();
   }
 
   private leaveChat(): void {
@@ -225,13 +257,14 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       if (!this.obey(answer) && ['loading', 'refused'].includes(this.view)) this.renderFailed();
       return;
     }
-    const { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps } = answer;
+    const { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps, blocked } = answer;
     const isOther = this.useSession(session);
     const isOpen = this.isOpen();
-    this.data = isOpen ? { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps } : this.onlyTags(answer);
+    this.data = isOpen ? { contactId, name, phone, tags, notes, knownTags, session, leftNote, followUps, blocked } : this.onlyTags(answer);
     if (!isOpen) this.renderEmpty();
     // Nothing that was started in another session goes on in this one.
-    else if (this.view === 'ready' && !isOther) this.fill();
+    // Blocked or not any more: the suggested reply goes or comes.
+    else if (this.view === 'ready' && !isOther && !!blocked === this.shownBlocked) this.fill();
     else this.renderReady();
     if (isOpen) this.notes.confirm(contactId, notes);
     this.announce();
@@ -406,7 +439,10 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
         if (this.data) this.data = this.onlyTags(this.data);
       }
       this.reload();
-    } else this.fitNote();
+    } else {
+      this.fitNote();
+      this.reply?.fitBox();
+    }
     this.announce();
   }
 
@@ -485,6 +521,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
   private clearParts(): void {
     this.tagEditor = null;
     this.followUps = null;
+    this.reply = null;
     this.noteBox = null;
     this.noteStatus = null;
   }
@@ -542,6 +579,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     return [
       this.mayEdit(), permissions.has('contactSettings'), permissions.has('pages', 'todolist'),
       permissions.hasOperation('todolist:create'), permissions.hasOperation('todolist:update'),
+      permissions.has('smartReply'),
     ].join();
   }
 
@@ -549,6 +587,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
     if (!this.data) return;
     this.view = 'ready';
     this.shownRights = this.rights();
+    this.shownBlocked = !!this.data.blocked;
     const permissions = PermissionService.getInstance();
     const mayEdit = this.mayEdit();
 
@@ -585,11 +624,13 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       note.append(text);
     }
 
-    this.body!.replaceChildren(name, phone, this.tagEditor.element, note, this.buildFollowUps());
+    this.buildReply();
+    this.body!.replaceChildren(...(this.reply ? [this.reply.element] : []), name, phone, this.tagEditor.element, note, this.buildFollowUps());
     if (permissions.has('contactSettings')) {
       this.body!.append(button('wa-pro-companion-link', t('companionMore'), () => this.openContact()));
     }
     this.fill();
+    this.reply?.fitBox();
     const state = this.notes.state(this.chatId);
     if (state) this.onNoteState(this.chatId, state);
   }
@@ -620,6 +661,13 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       button('wa-pro-companion-link', t('companionLeftNoteDrop'), done),
     );
     return left;
+  }
+
+  /** For one person who is not blocked. A group has several who could be meant. */
+  private buildReply(): void {
+    const allowed = PermissionService.getInstance().has('smartReply') && !this.chatId.endsWith('@g.us') && !this.data?.blocked;
+    this.reply = allowed
+      ? new SuggestedReply(this.chatId, this.desk, () => postMessageToWindow({ type: 'OPEN_SETTINGS', payload: {} })) : null;
   }
 
   private buildFollowUps(): HTMLElement {
@@ -653,7 +701,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       await this.save({ contactId, followUp });
       // The chat can have changed meanwhile, and come back with a new form.
       if (session !== this.session || followUp.completed !== undefined) return;
-      settleDraft(this.followUpDrafts, contactId, followUp.id);
+      settleDraft(this.followUpDrafts, contactId, followUp);
       if (contactId === this.chatId) this.followUps?.checkForm();
     } catch (error) {
       if (this.view !== 'refused' && session === this.session) toast.error(t('companionFollowUpFailed'));

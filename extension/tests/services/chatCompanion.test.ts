@@ -50,6 +50,18 @@ describe('chat companion in the panel', () => {
     vi.restoreAllMocks()
   })
 
+  it('says that somebody is blocked, but not to the closed companion', async () => {
+    await getCurrentDatabase().contacts.update(ANA, { contactInfo: { ...info(ANA, 'Ana'), isContactBlocked: true } } as any)
+    const answers: any[] = []
+    for (const [id, tagsOnly] of [[ANA, false], [ANA, true], [BEN, false]] as const) {
+      sent = []
+      companion.open(id, 'r1', tagsOnly)
+      await vi.waitFor(() => expect(last()).toBeDefined())
+      answers.push(last()![1].blocked)
+    }
+    expect(answers).toEqual([true, undefined, undefined])
+  })
+
   it('answers with the contact, the colours and all tags', async () => {
     companion.open(ANA, 'r1')
     await vi.waitFor(() => expect(last()).toBeDefined())
@@ -552,8 +564,15 @@ describe('chat companion in the panel', () => {
       await Promise.all([1, 2].map(id => companion.save({ contactId: ANA, followUp }, id)))
       await companion.save({ contactId: ANA, followUp: { ...followUp, title: 'Ask again' } }, 3)
       expect(await todos()).toMatchObject([{ id: 'new', title: 'Ask again' }])
-      await companion.save({ contactId: BEN, followUp }, 4)
-      expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      for (const title of ['Ask', 'Ask again']) {
+        await companion.save({ contactId: BEN, followUp: { ...followUp, title } }, 4)
+        expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      }
+      mayFollowUp['todolist:update'] = false
+      await companion.save({ contactId: ANA, followUp: { ...followUp, title: 'Ask again' } }, 5)
+      expect(last('COMPANION_SAVED')![1].success).toBe(true)
+      await companion.save({ contactId: ANA, followUp }, 6)
+      expect(last('COMPANION_SAVED')![1].code).toBe('NO_PERMISSION')
       expect(await todos()).toMatchObject([{ title: 'Ask again', contactIds: [ANA] }])
     })
 
