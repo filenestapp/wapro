@@ -218,6 +218,8 @@ export const ja = {
   translatedTo: '翻訳しました：{0}',
   translateFailed: '翻訳に失敗しました',
   translateFailedReason: '翻訳に失敗しました：{0}',
+  readinessReloadManually: 'WA Pro は WhatsApp に再接続できませんでした。問題が続く場合は、ページを再読み込みしてください。',
+  readinessReloading: 'WA Pro は WhatsApp に接続できませんでした。ページを自動的に再読み込みします...',
   translateUnavailable: '翻訳サービスを利用できません',
   translateNetworkError: 'ネットワークエラーです。接続を確認してください',
   translateTimeout: '翻訳がタイムアウトしました。もう一度お試しください',

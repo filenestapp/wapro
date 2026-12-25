@@ -168,13 +168,25 @@ export const convertActionToWorkflowGraph = (actionConfig = {}) => {
   return graph;
 };
 
-/** With `t`, the errors are written for the person who edits the flow and name a node by its type. */
+/** The nodes in the order in which the designer lists and numbers them. */
+export const getOrderedWorkflowNodes = (graph) => {
+  try {
+    return getLinearWorkflowPath(graph);
+  } catch {
+    return graph.nodes;
+  }
+};
+
+/** With `t`, the errors are written for the person who edits the flow and name a node by its number and label. */
 export const validateWorkflowGraph = (graph, t) => {
   const normalized = normalizeWorkflowGraph(graph);
   const errors = [];
+  const ordered = getOrderedWorkflowNodes(normalized);
+  const numbered = [...new Set([...ordered, ...normalized.nodes].map(node => node.id))];
+  const nodeName = (node) => `${numbered.indexOf(node.id) + 1}. ${node.data?.label || getWorkflowNodeLabel(node.type, t)}`;
   const fail = (text, key, node) => {
     const known = typeof node === 'string' ? normalized.nodes.find(({ id }) => id === node) : node;
-    errors.push(t ? t(key, { node: known ? getWorkflowNodeLabel(known.type, t) : String(node) }) : text);
+    errors.push(t ? t(key, { node: known ? nodeName(known) : String(node) }) : text);
   };
   const nodeIds = new Set();
 

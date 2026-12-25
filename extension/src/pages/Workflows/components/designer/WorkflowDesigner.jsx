@@ -12,7 +12,7 @@ import {
   createEmptyWorkflowGraph,
   createWorkflowNode,
   getWorkflowNodeLabel,
-  getLinearWorkflowPath,
+  getOrderedWorkflowNodes,
   insertNodeBeforeEnd,
   validateWorkflowGraph,
   WORKFLOW_NODE_TYPES,
@@ -98,14 +98,7 @@ const WorkflowDesigner = ({
     [graph, t]
   );
 
-  const orderedNodes = useMemo(() => {
-    if (!graph) return [];
-    try {
-      return getLinearWorkflowPath(graph);
-    } catch (err) {
-      return graph.nodes;
-    }
-  }, [graph]);
+  const orderedNodes = useMemo(() => graph ? getOrderedWorkflowNodes(graph) : [], [graph]);
 
   const updateSelectedNode = (nextNode) => {
     setGraph(prev => ({

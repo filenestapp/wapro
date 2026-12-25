@@ -218,6 +218,8 @@ export const ko = {
   translatedTo: '번역했습니다: {0}',
   translateFailed: '번역하지 못했습니다',
   translateFailedReason: '번역하지 못했습니다: {0}',
+  readinessReloadManually: 'WA Pro가 WhatsApp에 다시 연결하지 못했습니다. 문제가 계속되면 페이지를 새로고침하세요.',
+  readinessReloading: 'WA Pro가 WhatsApp에 연결하지 못했습니다. 페이지를 자동으로 새로고침합니다...',
   translateUnavailable: '번역 서비스를 사용할 수 없습니다',
   translateNetworkError: '네트워크 오류입니다. 연결을 확인하세요',
   translateTimeout: '번역 시간이 초과되었습니다. 다시 시도하세요',

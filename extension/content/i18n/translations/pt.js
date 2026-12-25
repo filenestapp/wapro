@@ -92,6 +92,8 @@ export const pt = {
   translatedTo: 'Traduzido: {0}',
   translateFailed: 'Falha na tradução',
   translateFailedReason: 'Falha na tradução: {0}',
+  readinessReloadManually: 'O WA Pro não conseguiu se reconectar ao WhatsApp. Se o problema continuar, recarregue a página.',
+  readinessReloading: 'O WA Pro não conseguiu se conectar ao WhatsApp. A página será recarregada automaticamente...',
   translateUnavailable: 'Serviço de tradução indisponível',
   translateNetworkError: 'Erro de rede: verifique a conexão',
   translateTimeout: 'A tradução demorou demais. Tente novamente',

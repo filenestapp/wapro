@@ -49,11 +49,11 @@ class TranslationUtil {
 
     if (!translation) {
       const enMap = translations.en as Record<string, string | string[]>;
-      text = (enMap[key] as string) || defaultValue || key;
+      text = (enMap[key] as string) || (defaultValue ?? key);
     } else {
       const tMap = translation as Record<string, string | string[]>;
       const enMap = translations.en as Record<string, string | string[]>;
-      text = (tMap[key] as string) || (enMap[key] as string) || defaultValue || key;
+      text = (tMap[key] as string) || (enMap[key] as string) || (defaultValue ?? key);
     }
 
     // Replace variables in the format {variableName}

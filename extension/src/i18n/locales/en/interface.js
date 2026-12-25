@@ -120,6 +120,7 @@ export default {
   sendFailList: 'The list message was not sent',
   sendFailEvent: 'The event message was not sent',
   sendFailOther: 'The message was not sent',
+  sendFailNotReady: 'WA Pro was not ready',
 
   // Templates and media
   unknownType: 'unknown type',

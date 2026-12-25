@@ -18,7 +18,7 @@ export default {
   itemsProcessed: '项已处理',
   processingRate: '每秒处理 {count} 项',
   initNoUser: '没有找到 WhatsApp 账号。请刷新 WhatsApp 网页后重试。',
-  crashBody: '程序遇到了意外错误。你的数据没有丢失。',
+  crashBody: '程序遇到了意外错误。你的数据是安全的。',
   crashDetails: '错误详情',
   crashStack: '错误堆栈',
   crashReload: '重新加载页面',
@@ -120,6 +120,7 @@ export default {
   sendFailList: '列表消息发送失败',
   sendFailEvent: '活动消息发送失败',
   sendFailOther: '消息发送失败',
+  sendFailNotReady: 'WA Pro 尚未就绪',
 
   // Templates and media
   unknownType: '未知类型',

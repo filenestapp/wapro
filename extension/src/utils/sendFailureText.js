@@ -10,6 +10,13 @@ const REASONS = [
   [/^Failed to send list message to /, 'sendFailList'],
   [/^Failed to send event message to /, 'sendFailEvent'],
   [/^Message send result was not OK$/, 'sendFailOther'],
+  // The reasons of content/services/WAProService.ts
+  [/^WAPro is not ready$/, 'sendFailNotReady'],
+  [/^File message send failed$/, 'sendFailFile'],
+  [/^List message send failed$/, 'sendFailList'],
+  [/^Event message send failed$/, 'sendFailEvent'],
+  [/^(.+ )?(message|reaction) send failed(, not string)?$/i, 'sendFailOther'],
+  [/^Unknown error$/, 'unknownError'],
 ];
 
 /** The text for a person. A reason that is not known, such as one from WhatsApp, stays as it is. */

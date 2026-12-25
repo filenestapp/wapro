@@ -26,6 +26,8 @@ export const zh = {
   translatedTo: '已翻译：{0}',
   translateFailed: '翻译失败',
   translateFailedReason: '翻译失败：{0}',
+  readinessReloadManually: 'WA Pro 无法重新连接 WhatsApp。如果问题仍然存在，请手动刷新页面。',
+  readinessReloading: 'WA Pro 无法连接 WhatsApp，正在自动刷新页面…',
   translateUnavailable: '翻译服务不可用',
   translateNetworkError: '网络错误，请检查网络连接',
   translateTimeout: '翻译超时，请重试',

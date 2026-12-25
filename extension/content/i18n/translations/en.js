@@ -26,6 +26,8 @@ export const en = {
   translatedTo: 'Translated to {0}',
   translateFailed: 'Translation failed',
   translateFailedReason: 'Translation failed: {0}',
+  readinessReloadManually: 'WA Pro could not reconnect to WhatsApp. If the problem continues, reload the page.',
+  readinessReloading: 'WA Pro could not connect to WhatsApp. The page reloads automatically...',
   translateUnavailable: 'Translation service unavailable',
   translateNetworkError: 'Network error - check connection',
   translateTimeout: 'Translation timeout - try again',

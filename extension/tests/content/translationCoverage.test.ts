@@ -91,6 +91,18 @@ const ON_PURPOSE: Record<string, RegExp> = {
   'src/services/appStartupManager.ts': /^Untitled knowledge$/,
   // Goes to the content script, which shows its own text.
   'src/services/whatsapp.ts': /^API request failed$/,
+  // Stored in English and translated by sendFailureText.
+  'src/services/campaignRun.ts': /^Unknown error$/,
+  'src/services/sendCampaignMessage.ts': /^(Contact not found|Skipped (contact marked as spam|blocked contact))$/,
+  // For the AI.
+  'src/services/aiChatService.ts': /^No messages found$/,
+  'content/services/message/MessageService.ts': /^(You just received a|The call|Please respond|Consider the context:|If this is a business|Be concise) /,
+  // Replaced by a translated text when the panel starts.
+  'src/services/apiClient.ts': /^The WhatsApp number is not connected yet$/,
+  // The request then goes over HTTP.
+  'src/services/websocketService.ts': /^The (request is too large for the WebSocket|WebSocket message could not be sent)$/,
+  // Not used by any page.
+  'content/services/chatMessage/composers/EmailComposer.ts': /^No attachments$/,
 };
 
 it('has no text written into the code', () => {
@@ -140,12 +152,17 @@ describe('the scan itself', () => {
     ['a dialog', "showAlert({ title: t('error'), message: `Failed: ${x}` })", ['Failed: …']],
     ['an element made by hand', "button.textContent = 'Copy'", ['Copy']],
     ['Chinese', '<p>保存</p>', ['保存']],
+    ['a returned sentence', "const why = () => { return 'Nothing was sent'; }", ['Nothing was sent']],
+    ['a text added to an element', "box.append(icon, 'Copy')", ['Copy']],
+    ['a text node', "box.appendChild(document.createTextNode('Copy'))", ['Copy']],
+    ['a notice on the WhatsApp page', "showNonBlockingNotice(runtime, 'No connection')", ['No connection']],
   ])('finds %s', (_name, source, expected) => {
     expect(scan(source)).toEqual(expected);
   });
 
   it('accepts translated texts and keys', () => {
     expect(scan("<p title={t('save')}>{t('hello')} · {count}</p>; toast.show('error', t('failed'))")).toEqual([]);
+    expect(scan("form.append('name', 'value'); const kind = () => 'pending'")).toEqual([]);
   });
 
   it('finds the keys of both branches', () => {
