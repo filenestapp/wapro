@@ -142,6 +142,7 @@ export default {
   cnErrUnavailable: 'Las conexiones no están disponibles en este servidor.',
   cnErrStopping: 'Esta acción no se ejecutó. Las conexiones no están disponibles en este momento. Inténtalo de nuevo en un momento.',
   cnErrStoppingFlow: 'Esta acción no se ejecutó porque las conexiones no están disponibles en este momento. Puede que los pasos anteriores de este flujo ya se hayan ejecutado: revísalos antes de volver a ejecutarlo.',
+  cnErrNumberFlow: 'Esta acción no se ejecutó porque este número de WhatsApp aún no está conectado a tu cuenta. Puede que los pasos anteriores de este flujo ya se hayan ejecutado: revísalos antes de volver a ejecutarlo.',
   cnErrCardWrites: 'Un botón personalizado solo puede usar una acción de consulta.',
   cnErrCardSlow: 'El otro sistema tardó demasiado en responder. Vuelve a abrir el chat para intentarlo otra vez.',
   cnErrPlan: 'Esto requiere WAPro Business.',

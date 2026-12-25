@@ -338,7 +338,6 @@ class AppStartupManager {
     websocketService.disconnect();
     this.updateState({ authStatus: 'offline', networkStatus: 'online' });
     this.stopSync();
-    workflowSchedulerService.stop();
     askForSeat(question);
   }
 

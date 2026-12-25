@@ -36,6 +36,28 @@ function calculateNextRunWithStartTime(
 // Tests
 // ===========================================================================
 
+describe('workflowSchedulerService - start and stop', () => {
+  afterEach(() => {
+    workflowSchedulerService.stop()
+    vi.restoreAllMocks()
+    vi.useRealTimers()
+  })
+
+  it.each([[0, 'stopped'], [1, 'started again']])('keeps %i timer when it is %s during the start', async (timers, end) => {
+    vi.useFakeTimers()
+    vi.spyOn(workflowSchedulerService, 'checkAndExecuteWorkflows').mockResolvedValue(undefined)
+    let loaded!: () => void
+    const load = new Promise<void>(resolve => { loaded = resolve })
+    vi.spyOn(workflowSchedulerService, 'refreshCache').mockReturnValue(load)
+    const starts = [workflowSchedulerService.start()]
+    workflowSchedulerService.stop()
+    if (end === 'started again') starts.push(workflowSchedulerService.start())
+    loaded()
+    await Promise.all(starts)
+    expect(vi.getTimerCount()).toBe(timers)
+  })
+})
+
 // ---------------------------------------------------------------------------
 // 1. isCacheValid
 // ---------------------------------------------------------------------------

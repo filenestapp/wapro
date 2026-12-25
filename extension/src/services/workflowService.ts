@@ -43,6 +43,12 @@ import {
 /**
  * Workflow Service - Executes workflow actions
  */
+/** A Flow has its own text when an action did not run: the steps before it may have run. */
+const FLOW_TEXTS: Record<string, string> = {
+  INTEGRATION_STOPPING: 'cnErrStoppingFlow',
+  NUMBER_NOT_CONFIRMED: 'cnErrNumberFlow',
+};
+
 class WorkflowService {
   private dbUtils: typeof dbUtils;
 
@@ -408,8 +414,9 @@ class WorkflowService {
       session.assertCurrent();
       if (error instanceof WorkflowIntegrationAccessError) throw error;
       // The caller stops the flow. The text is WA Pro's own, never the external system's.
-      // Its usual text says to try again, which would repeat the steps before this one.
-      throw new Error((error as { code?: unknown })?.code === 'INTEGRATION_STOPPING' ? t('cnErrStoppingFlow') : integrationErrorText(error));
+      // Some of its texts say to try again, which would repeat the steps before this one.
+      const flowText = FLOW_TEXTS[String((error as { code?: unknown })?.code)];
+      throw new Error(flowText ? t(flowText) : integrationErrorText(error));
     }
   }
 

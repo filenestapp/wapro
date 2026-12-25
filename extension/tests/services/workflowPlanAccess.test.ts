@@ -824,7 +824,10 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(upgradePrompts).toHaveLength(0);
     });
 
-    it.each(['schedule', 'todo', 'message todo'])('without a connection a due %s waits, and runs once when it is back', async (entry) => {
+    it.each([
+      ['schedule', 'connection'], ['todo', 'connection'], ['message todo', 'connection'],
+      ['schedule', 'answer'], ['todo', 'answer'], ['message todo', 'answer'],
+    ])('a due %s waits for the %s, and runs once afterwards', async (entry, missing) => {
       authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       await seedContacts(wsA, [['111@c.us', 'Alice']]);
       const pastDue = new Date(Date.now() - 60_000).toISOString();
@@ -836,7 +839,9 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       if (entry !== 'schedule') await seedDueWorkflowTodo(wsA, 'todo-offline', 'flow-offline');
       if (entry === 'message todo') await db.todos.update('todo-offline', { executionConfig: { type: 'message', customMessage: 'Hello' } as any });
       const check = () => entry === 'schedule' ? workflowSchedulerService.checkAndExecuteWorkflows() : todoSchedulerService.checkAndExecuteTodos();
-      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+      const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(missing !== 'connection');
+      // Signed in with the dialog, which asks before the number is connected.
+      if (missing === 'answer') authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'), false, false);
 
       await check();
       if (entry === 'schedule') {
@@ -852,9 +857,26 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       expect(sentTo).toEqual([]);
 
       online.mockReturnValue(true);
+      if (missing === 'answer') authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
       await check();
       await check();
       expect(sentTo).toEqual(['111@c.us']);
+    });
+
+    it('all due Flows wait when the question comes while the first one runs', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const pastDue = new Date(Date.now() - 60_000).toISOString();
+      for (const id of ['flow-a', 'flow-b']) await seedAction(wsA, id, { customMessage: 'Hello', schedule: { enabled: true, intervalMinutes: 60, nextRunAt: pastDue } });
+      const run = vi.spyOn(workflowService, 'executeWorkflow').mockImplementation(async () => {
+        authService.keepSessionOffline('1@c.us');
+        return { code: 0, message: '' } as any;
+      });
+      await workflowSchedulerService.checkAndExecuteWorkflows();
+      await workflowSchedulerService.checkAndExecuteWorkflows();
+      expect(run).toHaveBeenCalledOnce();
+      const second = run.mock.calls[0][0] === 'flow-a' ? 'flow-b' : 'flow-a';
+      const { schedule } = JSON.parse(String((await getDatabaseForUser(wsA).actions.get(second))?.action));
+      expect(schedule.nextRunAt).toBe(pastDue);
     });
 
     it('a Flow that is started without a connection fails before it creates a campaign', async () => {

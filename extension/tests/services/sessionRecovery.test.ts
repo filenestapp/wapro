@@ -241,13 +241,11 @@ describe('commercial startup during an API outage', () => {
 
     it('goes on once after a question in the middle of the work', async () => {
       const run = reallyGoOnline();
-      const stop = vi.spyOn(workflowSchedulerService, 'stop');
       const permissions = vi.spyOn(authService, 'getPermissions').mockResolvedValue({} as any);
       fetchMock.mockResolvedValueOnce(bound());
       await appStartupManager.initialize(seat);
       expect(run).toHaveBeenCalledOnce();
       appStartupManager.waitForSeat({ externalId: seat.id, phone: '1' });
-      expect(stop).toHaveBeenCalled();
       expect(await networkManager.checkNetworkStatus()).toBe(false);
       // The network comes back, but only the answer decides.
       const recovery = vi.spyOn(manager, 'handleNetworkRecovery').mockResolvedValue(undefined);

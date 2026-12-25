@@ -219,9 +219,12 @@ describe('a campaign', () => {
     expect(await statuses()).toEqual(['success', 'pending', 'pending'])
   })
 
-  it('that is scheduled waits for the connection', async () => {
+  it.each([
+    ['the connection', () => vi.spyOn(navigator, 'onLine', 'get')],
+    ['the answer', () => vi.spyOn(authService, 'isNumberConfirmed')],
+  ])('that is scheduled waits for %s', async (_, watch) => {
     await plan({ status: 'scheduled', scheduledAt: new Date(Date.now() - 1000) })
-    const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+    const online = watch().mockReturnValue(false)
     await new ScheduledCampaignManager().checkScheduledCampaigns()
     expect((await read()).status).toBe('scheduled')
     online.mockReturnValue(true)

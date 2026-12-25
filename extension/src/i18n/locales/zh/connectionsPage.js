@@ -142,6 +142,7 @@ export default {
   cnErrUnavailable: '这台服务器没有开启连接功能。',
   cnErrStopping: '这个动作没有运行。连接功能暂时不可用，请稍后再试。',
   cnErrStoppingFlow: '这个动作没有运行，因为连接功能暂时不可用。这个流程前面的步骤可能已经执行，重新运行前请先检查。',
+  cnErrNumberFlow: '这个动作没有运行，因为这个 WhatsApp 号码还没有连接到你的账号。这个流程前面的步骤可能已经执行，重新运行前请先检查。',
   cnErrCardWrites: '自定义按钮只能使用「查询」类动作。',
   cnErrCardSlow: '对方系统太久没有回应。重新打开这个聊天可以再试一次。',
   cnErrPlan: '这个功能需要 WAPro Business。',

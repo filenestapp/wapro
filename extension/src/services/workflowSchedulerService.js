@@ -1,5 +1,6 @@
 import { debugLogger } from '../utils/debug';
 import { t } from '../utils/translation';
+import { authService } from './authService';
 import { workflowService } from './workflowService';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { captureWorkflowSession } from './bulkDispatchSession';
@@ -35,6 +36,7 @@ class WorkflowSchedulerService {
     this.checkInterval = 60000; // Check every minute
     this.intervalId = null;
     this.isRunning = false;
+    this.startCount = 0;
 
     // Cache for workflows
     this.workflowsCache = null;
@@ -55,6 +57,8 @@ class WorkflowSchedulerService {
 
     debugLogger.log('[WorkflowScheduler] Starting scheduler');
     this.isRunning = true;
+    this.startCount += 1;
+    const start = this.startCount;
 
     // Preload workflows cache - wait for it to complete before first check
     try {
@@ -63,6 +67,9 @@ class WorkflowSchedulerService {
     } catch (error) {
       debugLogger.warn('[WorkflowScheduler] Failed to preload cache:', error);
     }
+
+    // Stopped meanwhile, and perhaps started again.
+    if (!this.isRunning || start !== this.startCount) return;
 
     this.intervalId = setInterval(() => {
       this.checkAndExecuteWorkflows();
@@ -420,6 +427,11 @@ class WorkflowSchedulerService {
           return 'plan-unknown';
         }
         refusedError = planCheck.refusedError;
+      }
+
+      // It waits for the answer, and is still due then.
+      if (!authService.isNumberConfirmed()) {
+        return true;
       }
 
       // It waits for the connection, or the user would have to continue a paused campaign.

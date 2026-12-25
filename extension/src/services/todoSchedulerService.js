@@ -1,6 +1,7 @@
 import { debugLogger } from '../utils/debug';
 import { runsHere } from './todoDevice';
 import { todoService } from './todoService';
+import { authService } from './authService';
 import { messageService } from './messageService';
 import { workflowService } from './workflowService';
 import whatsappService from './whatsapp';
@@ -493,6 +494,11 @@ class TodoSchedulerService {
           }
           refusedError = planCheck.refusedError;
         }
+      }
+
+      // It waits for the answer, and is still due then.
+      if (!authService.isNumberConfirmed()) {
+        return true;
       }
 
       // It waits for the connection, or it would count as executed without having sent anything.
