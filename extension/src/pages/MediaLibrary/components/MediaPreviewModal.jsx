@@ -6,6 +6,8 @@ import Modal from '../../../components/ui/Modal';
 import { contactService } from '../../../services/contactService';
 import { whatsappService } from '../../../services/whatsapp';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { formatDateTime } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 /**
  * Media Preview Modal Component
@@ -173,7 +175,7 @@ const MediaPreviewModal = ({ isOpen, media, onClose, onEdit, onDelete, available
 
             <div>
               <dt className="text-sm font-medium text-gray-500 dark:text-gray-400">{t('type')}</dt>
-              <dd className="text-sm text-gray-900 dark:text-gray-100 mt-1 capitalize">{media.type}</dd>
+              <dd className="text-sm text-gray-900 dark:text-gray-100 mt-1">{valueLabel('mediaType', media.type, t)}</dd>
             </div>
 
             <div>
@@ -225,14 +227,14 @@ const MediaPreviewModal = ({ isOpen, media, onClose, onEdit, onDelete, available
             <div>
               <dt className="text-sm font-medium text-gray-500 dark:text-gray-400">{t('created')}</dt>
               <dd className="text-sm text-gray-900 dark:text-gray-100 mt-1">
-                {new Date(media.createdAt).toLocaleString()}
+                {formatDateTime(media.createdAt)}
               </dd>
             </div>
 
             <div>
               <dt className="text-sm font-medium text-gray-500 dark:text-gray-400">{t('modified')}</dt>
               <dd className="text-sm text-gray-900 dark:text-gray-100 mt-1">
-                {new Date(media.updatedAt).toLocaleString()}
+                {formatDateTime(media.updatedAt)}
               </dd>
             </div>
 

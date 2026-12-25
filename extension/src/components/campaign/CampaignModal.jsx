@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import CampaignCard from '../../pages/StatsHistory/components/CampaignCard';
+import { campaignTitle } from '../../utils/valueLabels';
 // import CampaignCard from './CampaignCard';
 
 /**
@@ -38,7 +39,7 @@ const CampaignModal = ({ isOpen, onClose, campaign, onCancelScheduledCampaign })
           {/* Header */}
           <div className="sticky top-0 z-10 flex items-center justify-between p-6 border-b border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
             <h2 className="text-xl font-semibold text-gray-900 dark:text-gray-100">
-              {campaign.name}
+              {campaignTitle(campaign, t)}
             </h2>
             <button
               onClick={onClose}

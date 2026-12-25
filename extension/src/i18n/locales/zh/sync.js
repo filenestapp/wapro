@@ -126,7 +126,7 @@ export default {
     syncRefusedDesc: '云端没有接受这些更改，它们仍保存在本设备上。请修改对应内容或重试。',
     syncRefusedRetry: '重试',
     syncRefusedDismiss: '不再同步这些更改',
-    syncRefusedDismissConfirm: 'WAPro 将不再把这些更改发送到云端。您在这里删除的内容可能仍保留在云端。此操作无法撤销。',
+    syncRefusedDismissConfirm: 'WAPro 将不再把这些更改发送到云端。你在这里删除的内容可能仍保留在云端。此操作无法撤销。',
 
 
   // Cloud Sync Toggle

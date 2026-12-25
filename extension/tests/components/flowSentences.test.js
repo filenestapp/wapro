@@ -42,7 +42,7 @@ describe('describeAudience', () => {
 
   it('joins the conditions', () => {
     const text = describeAudience({ birthdayFilter: 'today', selectedTags: ['VIP'], selectedLabels: ['3'], minAge: 18 }, t, (id) => `L${id}`);
-    expect(text).toBe('fpWhoSome(fpWhoBirthday_todayfpAndfpWhoTagged(VIP、L3)fpAndfpWhoAgeFrom(18))');
+    expect(text).toBe('fpWhoSome(fpWhoBirthday_todayfpAndfpWhoTagged(VIParListSeparatorL3)fpAndfpWhoAgeFrom(18))');
   });
 });
 

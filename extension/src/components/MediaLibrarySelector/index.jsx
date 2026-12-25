@@ -6,6 +6,7 @@ import { mediaService, uploadAndStoreMedia, processFilesForUpload } from '../../
 import { uploadRefusalText } from '../../utils/uploadErrors';
 import { Image, Music, Play, Video, FileIcon } from 'lucide-react';
 import Pagination from '../ui/Pagination';
+import { valueLabel } from '../../utils/valueLabels';
 
 /**
  * Media Library Selector Component
@@ -235,7 +236,7 @@ const MediaLibrarySelector = ({
           >
             {getAvailableTypes().map(type => (
               <option key={type} value={type}>
-                {type === 'all' ? t('allTypes') : t(type)}
+                {type === 'all' ? t('allTypes') : valueLabel('mediaType', type, t)}
               </option>
             ))}
           </select>
@@ -331,7 +332,7 @@ const MediaLibrarySelector = ({
                       {media.name}
                     </h4>
                     <p className="text-xs text-gray-500 dark:text-gray-400">
-                      {media.type} • {(media.size / 1024).toFixed(1)}KB
+                      {valueLabel('mediaType', media.type, t)} • {(media.size / 1024).toFixed(1)} KB
                     </p>
                   </div>
                 </div>

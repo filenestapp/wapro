@@ -39,6 +39,7 @@ import {
   WORKFLOW_PLAN_UNKNOWN_CODE,
   WorkflowPlanUnknownError,
 } from '../pages/Workflows/utils/workflowAccess';
+import { shownError } from '../utils/failureText';
 
 /**
  * Workflow Service - Executes workflow actions
@@ -233,7 +234,9 @@ class WorkflowService {
   ): Promise<ApiResponse<any>> {
     const validation = validateWorkflowGraph(actionConfig.workflowGraph);
     if (!validation.valid) {
-      throw new Error(`Invalid workflow graph: ${validation.errors.join('; ')}`);
+      // Both failureText functions read the steps.
+      const steps = validation.steps.length ? ` (step ${validation.steps.join(', ')})` : '';
+      throw new Error(`Invalid workflow graph${steps}: ${validation.errors.join('; ')}`);
     }
 
     const nextVisited = new Set(visitedWorkflowIds);
@@ -389,7 +392,7 @@ class WorkflowService {
     assertWorkflowIntegrationAccess();
 
     if (!actionConfig.actionId) {
-      throw new Error(t('fpNeedAction'));
+      throw shownError(t('fpNeedAction'));
     }
 
     try {

@@ -334,5 +334,15 @@ export const pt = {
   companionSave: "Salvar",
   companionTimePassed: "Escolha um horário futuro.",
   companionFollowUpFailed: "O lembrete não foi salvo. Tente de novo.",
-  stripFollowUp: "Acompanhar: {0}"
+  stripFollowUp: "Acompanhar: {0}",
+
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: 'Demorou demais. Tente novamente',
+  failConnection: 'Sem conexão. Verifique a rede e tente novamente',
+  failReload: 'O WA Pro foi atualizado. Recarregue a página',
+  failFlow: 'O fluxo não está configurado corretamente ou foi excluído',
+  failFlowStep: 'A configuração destas etapas do fluxo não é válida: {0}',
+  failPanelGone: 'A conexão com o painel foi perdida. Recarregue a página',
+  failServer: 'O servidor está com um problema',
+  failUnsure: 'O resultado não chegou a tempo. Talvez já tenha sido executado. Verifique antes de executar de novo',
 };

@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { t } from '../utils/translation';
+import { formatNumber } from '../utils/localFormat';
 
 const LoadingScreen = ({ 
   total = 100, 
@@ -66,7 +67,7 @@ const LoadingScreen = ({
             
             {/* Processing Counter */}
             <div className="text-sm text-gray-600 dark:text-gray-400 mb-4">
-              <span className="font-medium">{processed.toLocaleString()}</span> / <span className="font-medium">{total.toLocaleString()}</span> {t('itemsProcessed')}
+              <span className="font-medium">{formatNumber(processed)}</span> / <span className="font-medium">{formatNumber(total)}</span> {t('itemsProcessed')}
             </div>
             
             {/* Processing Rate */}

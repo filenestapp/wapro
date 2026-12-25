@@ -50,6 +50,7 @@ import whatsapp from './whatsapp.js';
 import workflows from './workflows.js';
 import yearProgress from './yearProgress.js';
 import plugins from './plugins.js';
+import values from './values.js';
 
 export default {
   ...ai_analysis,
@@ -103,5 +104,6 @@ export default {
   ...whatsapp,
   ...workflows,
   ...yearProgress,
-  ...plugins
+  ...plugins,
+  ...values
 };

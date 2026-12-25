@@ -2,11 +2,12 @@ import React from 'react';
 import { PhoneIncoming, PhoneMissed, PhoneOutgoing, Video } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { formatCallDuration, outcomeKey } from '../utils/callFormat';
+import { formatDateTime } from '../../../utils/localFormat';
 
 const formatTime = (date?: Date) => {
   if (!date) return '';
   const value = new Date(date);
-  return Number.isNaN(value.getTime()) ? '' : value.toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return Number.isNaN(value.getTime()) ? '' : formatDateTime(value, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 interface Props {
@@ -25,7 +26,7 @@ const CallLogCard: React.FC<Props> = ({ log, name, outgoing }) => {
   const direction = outgoing ? t('clOutgoing', { kind }) : t('clIncoming', { kind });
   const key = outcomeKey(log.callOutcome);
   const duration = isMissed ? '' : formatCallDuration(log.callDuration);
-  const details = [direction, key ? t(key) : log.callOutcome, duration, log.isCallLink ? t('callLink') : ''].filter(Boolean);
+  const details = [direction, key && t(key), duration, log.isCallLink ? t('callLink') : ''].filter(Boolean);
 
   return (
     <li className="flex items-center gap-3 px-5 py-3">

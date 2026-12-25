@@ -5,12 +5,14 @@ import ContactSelector from '../../../components/ContactSelector';
 import whatsappService from '../../../services/whatsapp';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
 import { runsHere } from '../../../services/todoDevice';
+import { formatDateTime } from '../../../utils/localFormat';
+import { failureText, isUnsure } from '../../../utils/failureText';
 
 const formatDue = (value) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
   const sameYear = date.getFullYear() === new Date().getFullYear();
-  return date.toLocaleString([], {
+  return formatDateTime(date, {
     ...(sameYear ? {} : { year: 'numeric' }),
     month: 'short',
     day: 'numeric',
@@ -36,6 +38,7 @@ const TodoItem = ({
 }) => {
   const overdue = Boolean(item.dueDate) && !item.completed && new Date(item.dueDate) < new Date();
   const contactIds = Array.isArray(item.contactIds) ? item.contactIds : [];
+  const nameOf = (contactId) => GetDisplayNameFromContact(contactsById.get(contactId)?.contactInfo, contactId.split(/[@_]/)[0]);
   const stop = (fn) => (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -82,13 +85,13 @@ const TodoItem = ({
                 {item.executionConfig?.type === 'workflow' ? t('tdAutoFlow') : t('tdAutoMessage')}
                 {!item.executed && !runsHere(item) && <span title={t('tdOtherDeviceHint')}>· {t('tdOtherDevice')}</span>}
                 {item.executed && (
-                  <span className="inline-flex items-center gap-0.5" title={item.executedAt ? `${t('executedAt')}: ${new Date(item.executedAt).toLocaleString()}` : undefined}>
+                  <span className="inline-flex items-center gap-0.5" title={item.executedAt ? `${t('executedAt')}: ${formatDateTime(item.executedAt)}` : undefined}>
                     · <CheckCircle className="h-3 w-3" aria-hidden="true" /> {t('executed')}
                   </span>
                 )}
                 {item.executionError && (
-                  <span className="inline-flex items-center gap-0.5 text-[#B42318] dark:text-red-300" title={item.executionError}>
-                    · <AlertCircle className="h-3 w-3" aria-hidden="true" /> {t('failed')}
+                  <span className="inline-flex items-center gap-0.5 text-[#B42318] dark:text-red-300" title={failureText(item.executionError, t, nameOf)}>
+                    · <AlertCircle className="h-3 w-3" aria-hidden="true" /> {t(isUnsure(item.executionError) ? 'runUnconfirmed' : 'failed')}
                   </span>
                 )}
               </span>

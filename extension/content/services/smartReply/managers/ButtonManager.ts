@@ -208,7 +208,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       const language = LANGUAGES.find(lang => lang.code === code) || LANGUAGES[0];
       langSelect.value = language.code;
       langSelect.textContent = shortLanguage(language);
-      langSelect.title = `${t('selectLanguage')} — ${fullLanguage(language)}`;
+      langSelect.title = `${t('selectLanguage')} — ${fullLanguage(language, contentI18n.getCurrentLanguage())}`;
       langSelect.setAttribute('aria-label', langSelect.title);
     };
     setTarget(this.customData?.language);
@@ -218,6 +218,7 @@ export class ButtonManager extends Singleton<ButtonManager> {
       toggleLanguagePicker(langSelect, {
         ...(labels[contentI18n.getCurrentLanguage()] || en),
         languages: LANGUAGES,
+        locale: contentI18n.getCurrentLanguage(),
         value: langSelect.value,
         onChange: language => {
           if (!container.isConnected || !isCurrent() || language === langSelect.value) return;

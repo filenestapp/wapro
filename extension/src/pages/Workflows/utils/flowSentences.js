@@ -37,7 +37,7 @@ export const describeAudience = (filters, t, labelName = (id) => id) => {
   if (filters?.cedFilter === 'custom') parts.push(t('fpWhoContractDays', { days: filters.cedDays ?? 30 }));
   else if (filters?.cedFilter) parts.push(t(`fpWhoContract_${filters.cedFilter}`));
   const tags = [...(filters?.selectedTags || []), ...(filters?.selectedLabels || []).map(labelName)];
-  if (tags.length) parts.push(t('fpWhoTagged', { tags: tags.join('、') }));
+  if (tags.length) parts.push(t('fpWhoTagged', { tags: tags.join(t('arListSeparator')) }));
   const hasMin = filters?.minAge !== undefined && filters?.minAge !== '' && filters?.minAge !== null;
   const hasMax = filters?.maxAge !== undefined && filters?.maxAge !== '' && filters?.maxAge !== null;
   if (hasMin && hasMax) parts.push(t('fpWhoAgeBetween', { min: filters.minAge, max: filters.maxAge }));

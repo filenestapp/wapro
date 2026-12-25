@@ -25,6 +25,8 @@ import {
   loadDismissedWaiting,
   saveDismissedWaiting,
 } from './todayModel';
+import { formatDate } from '../../utils/localFormat';
+import { campaignTitle } from '../../utils/valueLabels';
 
 const REFRESH_MS = 30000;
 
@@ -62,7 +64,6 @@ const KIND_LABEL_KEYS = {
   other: 'todayKindOther',
 };
 
-const DATE_LOCALES = { zh: 'zh-CN', en: 'en-US', es: 'es-ES', pt: 'pt-BR' };
 
 function messagePreview(chat, t) {
   if (!chat.kind || chat.kind === 'text') return chat.lastMessage;
@@ -198,7 +199,7 @@ const TodayView = ({ onPageChange }) => {
   };
 
   const waitingLinks = readWaitingLinks(scope);
-  const dateLabel = now.toLocaleDateString(DATE_LOCALES[currentLanguage] || undefined, { month: 'long', day: 'numeric', weekday: 'long' });
+  const dateLabel = formatDate(now, { month: 'long', day: 'numeric', weekday: 'long' });
 
   return (
     <div className="flex-1 overflow-y-auto bg-[#FAF9FF] p-3 sm:p-5 dark:bg-gray-900">
@@ -393,7 +394,7 @@ const TodayView = ({ onPageChange }) => {
               {running.map(({ campaign, total, done, percent }) => (
                 <li key={campaign.id} className="rounded-xl px-2 py-2">
                   <div className="flex items-center gap-2 text-sm">
-                    <span className="min-w-0 flex-1 truncate font-medium text-[#16132B] dark:text-gray-100">{campaign.name}</span>
+                    <span className="min-w-0 flex-1 truncate font-medium text-[#16132B] dark:text-gray-100">{campaignTitle(campaign, t)}</span>
                     {campaign.status === 'paused' && (
                       <span className="rounded-full bg-[#FEF3C7] px-2 text-xs leading-5 text-[#92400E]">{t('todayPaused')}</span>
                     )}
@@ -408,7 +409,7 @@ const TodayView = ({ onPageChange }) => {
                     aria-valuemin={0}
                     aria-valuemax={100}
                     aria-valuenow={percent}
-                    aria-label={campaign.name}
+                    aria-label={campaignTitle(campaign, t)}
                   >
                     <div className="h-full rounded-full bg-[#5B3BEA]" style={{ width: `${percent}%` }} />
                   </div>

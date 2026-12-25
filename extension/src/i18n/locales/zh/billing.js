@@ -78,7 +78,7 @@ export default {
   billingModalTitleSeatLimit: 'WhatsApp 座席已达上限',
   billingModalTitleQuotaExceeded: '本月 AI 积分已用完',
   billingModalTitleStorageFull: "云存储空间已满",
-  billingModalTitleDefault: '选择您的 WAPro 方案',
+  billingModalTitleDefault: '选择你的 WAPro 方案',
   billingModalSubtitleUpgradeRequired: "请查看各套餐包含的功能。",
   billingModalSubtitleSeatLimit: '当前工作空间已达可绑定的 WhatsApp 账号上限，请升级方案或增加座席。',
   billingModalSubtitleQuotaExceeded: '本月 AI 积分剩余 {remaining} / {limit}，升级方案可获得更高月度额度。',

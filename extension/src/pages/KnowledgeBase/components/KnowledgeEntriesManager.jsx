@@ -14,6 +14,7 @@ import {
   readCsvFile,
   readJsonFile,
 } from '../../../utils/configTransfer';
+import { errorText } from '../../../utils/failureText';
 
 const normalizeImportValue = (value) => String(value ?? '').trim();
 
@@ -192,7 +193,7 @@ const KnowledgeEntriesManager = ({
       debugLogger.error('[Knowledge Import] Failed:', err);
       showToast({
         type: 'error',
-        message: err.message || t('csvParseError')
+        message: errorText(err, t, t('csvParseError'))
       });
       event.target.value = '';
     }

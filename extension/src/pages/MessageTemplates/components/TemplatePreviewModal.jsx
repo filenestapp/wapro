@@ -2,6 +2,13 @@ import React, { useMemo } from 'react';
 import { List, Calendar, Image, Workflow, Edit } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import { getMessageType, parseStructuredMessage } from '../../../utils/functions';
+import { formatDate, formatDateTime } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
+
+/** A file of the library has a kind such as "image", an uploaded one a MIME type such as "image/png". */
+const fileKind = (type, t) => type
+  ? valueLabel('mediaType', /^(image|video|audio|other)/.exec(type)?.[0] || 'document', t)
+  : t('unknownType');
 
 const TemplatePreviewModal = ({
   t,
@@ -86,7 +93,7 @@ const TemplatePreviewModal = ({
         if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(timeString)) {
           try {
             const date = new Date(timeString);
-            return date.toLocaleString('en-US', {
+            return formatDateTime(date, {
               month: 'short',
               day: 'numeric',
               year: 'numeric',
@@ -129,7 +136,7 @@ const TemplatePreviewModal = ({
           )}
           {structuredContent.callType && (
             <div>
-              <span className="font-semibold">{t('callType') || 'Call Type'}:</span> {structuredContent.callType}
+              <span className="font-semibold">{t('callType') || 'Call Type'}:</span> {valueLabel('callType', structuredContent.callType, t)}
             </div>
           )}
         </div>
@@ -183,7 +190,7 @@ const TemplatePreviewModal = ({
                       {media.name || t('mediaNumber', { number: index + 1 })}
                     </div>
                     <div className="text-xs text-gray-500 dark:text-gray-400">
-                      {media.type || t('unknownType')}
+                      {fileKind(media.type, t)}
                     </div>
                     {media.caption && (
                       <div className="mt-1 text-sm text-gray-700 dark:text-gray-300">
@@ -277,7 +284,7 @@ const TemplatePreviewModal = ({
           <div className="text-sm text-gray-500 dark:text-gray-400 space-y-1">
             <div className="flex items-center">
               <Calendar size={14} className="mr-2" />
-              {t('templateCreated')}: {template.createdAt.toLocaleDateString()}
+              {t('templateCreated')}: {formatDate(template.createdAt)}
             </div>
             {template.workflowId && (
               <div className="flex items-center text-purple-600 dark:text-purple-400">

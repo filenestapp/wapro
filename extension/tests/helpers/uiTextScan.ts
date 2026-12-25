@@ -15,6 +15,7 @@ import ts from 'typescript';
 export const ROOT = path.resolve(__dirname, '../..');
 export const PANEL_ENTRY = 'src/main.tsx';
 export const CONTENT_ENTRY = 'content/content.ts';
+export const INJECT_ENTRY = 'content/wa-inject.ts';
 
 export interface Finding {
   file: string;

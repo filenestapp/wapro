@@ -896,7 +896,6 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       await seedAction(wsA, 'flow-busy', { customMessage: 'Hello' });
       const during: boolean[] = [];
       vi.mocked(whatsappService.request).mockImplementation(async () => { during.push(isDispatching()); return { messageSendResult: 'OK' } as any; });
-      vi.spyOn(whatsappService, 'sendMessage').mockImplementation(async () => { during.push(isDispatching()); return { messageSendResult: 'OK' } as any; });
       if (entry === 'Flow') {
         // From the first step on, also when it is not a message.
         const { executeWorkflowWithSession: steps } = workflowService as any;

@@ -9,7 +9,7 @@ export default {
     autoReplyInactive: '自动回复当前未激活',
     autoReplyMessage: '自动回复消息',
     autoReplyFallbackDescription: '当知识库没有匹配结果时，作为 AI Assistant 的兜底回复。',
-    autoReplyMessagePlaceholder: '输入您的自动回复消息...',
+    autoReplyMessagePlaceholder: '输入你的自动回复消息...',
     noAutoReplyMessage: '未设置自动回复消息',
     autoReplySettingsSaved: '自动回复设置保存成功',
     callAutoReply: '电话自动回复',

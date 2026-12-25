@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { parseRelativeTime } from '../../../utils/functions';
 import { CalendarDays } from 'lucide-react';
+import { formatDateTime } from '../../../utils/localFormat';
 
 /**
  * EventMessageEditor Component
@@ -156,7 +157,7 @@ const EventMessageEditor = ({
                 return parsedTime ? (
                   <span>
                     <i className="inline mr-1">
-                    <CalendarDays size={14} className="inline mr-1" /> {new Date(parsedTime).toLocaleString('zh-CN', {
+                    <CalendarDays size={14} className="inline mr-1" /> {formatDateTime(parsedTime, {
                       year: 'numeric',
                       month: '2-digit',
                       day: '2-digit',
@@ -262,7 +263,7 @@ const EventMessageEditor = ({
                 return parsedTime ? (
                   <span>
                     <i className="inline mr-1">
-                    <CalendarDays size={14} className="inline mr-1" /> {new Date(parsedTime).toLocaleString('zh-CN', {
+                    <CalendarDays size={14} className="inline mr-1" /> {formatDateTime(parsedTime, {
                       year: 'numeric',
                       month: '2-digit',
                       day: '2-digit',

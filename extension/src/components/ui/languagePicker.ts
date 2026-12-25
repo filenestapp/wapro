@@ -1,9 +1,11 @@
-import { fullLanguage, languageFlag, LANGUAGES } from '../../config/languageConfig';
+import { fullLanguage, languageFlag, LANGUAGES, localLanguageName } from '../../config/languageConfig';
 
 type Language = typeof LANGUAGES[number];
 interface PickerOptions {
   value: string;
   languages: Language[];
+  /** The language on the screen. */
+  locale: string;
   searchLanguages: string;
   noLanguagesFound: string;
   onChange: (code: string) => void;
@@ -109,8 +111,8 @@ export function toggleLanguagePicker(trigger: HTMLButtonElement, options: Picker
   }
   function render() {
     const query = input.value.trim().toLowerCase();
-    matches = options.languages.filter(({ code, nativeName, name }) =>
-      [code, nativeName, name].some(text => text.toLowerCase().includes(query)));
+    matches = options.languages.filter(language =>
+      [language.code, language.nativeName, language.name, localLanguageName(language, options.locale)].some(text => text.toLowerCase().includes(query)));
     list.replaceChildren();
     for (const language of matches) {
       const row = document.createElement('div');
@@ -121,7 +123,7 @@ export function toggleLanguagePicker(trigger: HTMLButtonElement, options: Picker
       flag.setAttribute('aria-hidden', 'true');
       flag.textContent = languageFlag(language.code);
       const name = document.createElement('span');
-      name.textContent = fullLanguage(language);
+      name.textContent = fullLanguage(language, options.locale);
       const code = document.createElement('span');
       code.textContent = language.code.toUpperCase();
       row.append(flag, name, code);

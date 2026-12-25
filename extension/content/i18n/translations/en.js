@@ -344,5 +344,15 @@ export const en = {
   companionSave: "Save",
   companionTimePassed: "Choose a time in the future.",
   companionFollowUpFailed: "The reminder was not saved. Try again.",
-  stripFollowUp: "Follow up: {0}"
+  stripFollowUp: "Follow up: {0}",
+
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: 'It took too long. Please try again',
+  failConnection: 'No connection. Check your network and try again',
+  failReload: 'WA Pro was updated. Please reload the page',
+  failFlow: 'The flow is not set up correctly or was deleted',
+  failFlowStep: 'The settings of these steps of the flow are not valid: {0}',
+  failPanelGone: 'The connection to the panel was lost. Please reload the page',
+  failServer: 'The server has a problem',
+  failUnsure: 'No result arrived in time. It may have run already. Check first, then decide whether to run it again',
 };

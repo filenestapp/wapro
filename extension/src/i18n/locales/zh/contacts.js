@@ -1,6 +1,6 @@
 export default {
   // Contacts
-    contactsDescription: '管理您的WhatsApp联系人进行群发消息',
+    contactsDescription: '管理你的WhatsApp联系人进行群发消息',
     contactName: '联系人姓名',
     enterContactName: '请输入联系人姓名',
     phoneNumber: '电话号码',
@@ -26,10 +26,9 @@ export default {
     showSpamOnly: '只显示骚扰电话',
     deselect: '取消选中',
     searchContacts: '搜索联系人',
-    showingItems: '显示第 {start} - {end} 项，共 {total} 个联系人',
 
   // Contact related
-    manageContacts: '管理您的 WhatsApp 联系人以进行群发消息',
+    manageContacts: '管理你的 WhatsApp 联系人以进行群发消息',
     addPersonalContact: '添加个人联系人',
     all: '全部',
     whatsappContact: 'WhatsApp 联系人',
@@ -82,7 +81,7 @@ export default {
     unknownContact: '未知联系人',
     phoneRequired: '姓名和电话号码必填',
     contactExists: '此电话号码的联系人已存在',
-    deleteContactConfirmMessage: '此操作无法撤销。您确定要删除此联系人吗？',
+    deleteContactConfirmMessage: '此操作无法撤销。你确定要删除此联系人吗？',
     deleteContactsConfirmMessage: '此操作无法撤销。确定删除所选 {count} 个联系人吗？',
     contactDeleted: '联系人已删除',
     contactsDeleted: '联系人已删除',
@@ -147,10 +146,10 @@ export default {
   // Loading states
     loadingContactsTitle: '加载联系人',
     loadingContactsStatus: '{status}',
-    preparingContactsHint: '准备您的联系人数据...',
+    preparingContactsHint: '准备你的联系人数据...',
     noContactsSearchResult: '未找到匹配搜索条件的联系人。',
     noContactsYet: '暂无联系人。',
-    noContactsDescription: '未找到联系人。开始添加您的第一个联系人或从CSV导入。',
+    noContactsDescription: '未找到联系人。开始添加你的第一个联系人或从CSV导入。',
     enterSearchTerm: '搜索联系人...',
     clearSearch: '清除搜索',
 

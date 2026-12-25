@@ -93,7 +93,8 @@ export default {
     used: 'Used',
     times: 'times',
     pleaseFillRequiredFields: 'Please fill in required fields (name and content)',
-    items: 'Items',
+    analysisHistoryCount: 'Total: {count}',
+    promptRequiredFirst: 'Please select a prompt',
 
     // Error Messages
     analysisTimeout: 'Analysis Timeout',

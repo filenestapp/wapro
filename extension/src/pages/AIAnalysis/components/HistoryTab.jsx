@@ -1,5 +1,7 @@
 import React from 'react';
 import { History, Eye, Trash2 } from 'lucide-react';
+import { formatDateTime } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 const HistoryTab = ({ t, analysisHistory, onViewHistory, onDeleteHistory }) => {
   const handleViewClick = (item, event) => {
@@ -14,7 +16,7 @@ const HistoryTab = ({ t, analysisHistory, onViewHistory, onDeleteHistory }) => {
         {t('analysisHistory')}
       </h2>
       <span className="text-sm text-gray-500 dark:text-gray-400">
-        {analysisHistory.length} {t('items')}
+        {t('analysisHistoryCount', { count: analysisHistory.length })}
       </span>
     </div>
 
@@ -38,9 +40,9 @@ const HistoryTab = ({ t, analysisHistory, onViewHistory, onDeleteHistory }) => {
                   {item.description}
                 </p>
                 <div className="flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400">
-                  <span>{new Date(item.createdAt).toLocaleString()}</span>
-                  <span>{item.contacts?.length || 0} {t('contacts')}</span>
-                  <span>{item.messageCount} {t('messages')}</span>
+                  <span>{formatDateTime(item.createdAt)}</span>
+                  <span>{t('contactsNumber', { count: item.contacts?.length || 0 })}</span>
+                  <span>{t('messagesNumber', { count: item.messageCount })}</span>
                   <span className={`px-2 py-1 rounded ${
                     item.status === 'completed'
                       ? 'bg-green-100 dark:bg-green-900 text-green-700 dark:text-green-300'
@@ -48,7 +50,7 @@ const HistoryTab = ({ t, analysisHistory, onViewHistory, onDeleteHistory }) => {
                         ? 'bg-red-100 dark:bg-red-900 text-red-700 dark:text-red-300'
                         : 'bg-yellow-100 dark:bg-yellow-900 text-yellow-700 dark:text-yellow-300'
                   }`}>
-                    {t(item.status)}
+                    {valueLabel('reportStatus', item.status, t)}
                   </span>
                 </div>
               </div>

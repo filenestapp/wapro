@@ -11,6 +11,7 @@ import { TranslationCacheService } from '../../TranslationCacheService';
 import { ButtonStateManager } from '../../../utils/buttonStateManager';
 import { postMessageToWindow } from '../../../utils/utils';
 import type { ChatMessage, WorkflowContext } from '../../../../src/types/whatsapp';
+import { flowFailureText } from '../../../utils/failureText';
 
 /**
  * Modal action types
@@ -453,21 +454,21 @@ export class ModalManager extends Singleton<ModalManager> {
 
                 resolve(result);
               } else {
-                toast.error(t('workflowExecutionFailed') + ': ' + (workflowResult.message || t('unknownError')));
+                toast.error(flowFailureText(t('workflowExecutionFailed'), workflowResult.message, t));
                 debugLogger.error('[ModalManager] Workflow execution failed:', workflowResult.code);
                 ModalUtils.closeModal(modal);
                 resolve(result);
               }
             } catch (workflowError) {
               debugLogger.error('[ModalManager] Workflow execution error:', workflowError);
-              toast.error(t('failedToExecuteWorkflow') + ': ' + (workflowError instanceof Error ? workflowError.message : t('unknownError')));
+              toast.error(flowFailureText(t('failedToExecuteWorkflow'), workflowError, t));
               buttonStateManager.restoreState();
               resolve(result);
             }
           }
         } catch (error) {
           debugLogger.error('[ModalManager] Execute button error:', error);
-          toast.error(t('failedToExecute') + ': ' + (error instanceof Error ? error.message : t('unknownError')));
+          toast.error(flowFailureText(t('failedToExecute'), error, t));
           buttonStateManager.restoreState();
         }
       });
@@ -1502,7 +1503,7 @@ export class ModalManager extends Singleton<ModalManager> {
 
   private getWorkflowResponseErrorMessage(workflowData: any): string {
     const payload = workflowData?.data || workflowData;
-    return payload?.error || payload?.raw?.error || payload?.message || workflowData?.message || t('unknownError');
+    return flowFailureText(t('workflowExecutionFailed'), payload?.error || payload?.raw?.error || payload?.message || workflowData?.message, t);
   }
 
   /**

@@ -4,6 +4,7 @@ import { contentI18n } from '../services/i18nService';
 import { ensureWAProThemeInjected } from '../utils/style';
 import { toast } from '../utils/toastUtils';
 import { showLoadingOnButton, clearLoadingFromButton } from '../utils/buttonLoading';
+import { failureText } from '../utils/failureText';
 
 interface SmartReplyData {
     summarize: string;
@@ -44,12 +45,12 @@ export async function handleSmartReply(wpPlus: any, smartReplyBtn: HTMLElement, 
         } else if (response.error === 'No chat records available') {
             toast.error(contentI18n.t('smartReply.noRecords'));
         } else {
-            toast.error(response.error || contentI18n.t('smartReplyFailed'));
+            toast.error(response.error ? failureText(response.error, key => contentI18n.t(key)) : contentI18n.t('smartReplyFailed'));
         }
         
     } catch (error) {
         debugLogger.error('Error in handleSmartReply:', error);
-        toast.error(error instanceof Error ? error.message : contentI18n.t('unknownError'));
+        toast.error(failureText(error, key => contentI18n.t(key)));
     } finally {
         // Restore button state (original icon and styles)
         clearLoadingFromButton(smartReplyBtn);

@@ -37,6 +37,7 @@ import { TableEditor } from './editors/TableEditor';
 import { MessageIdMappingService } from '../MessageIdMappingService';
 import { isSameChatId } from '../message/autoReplyDecision.mjs';
 import { MessageService } from '../message/MessageService';
+import { failureText, flowFailureText } from '../../utils/failureText';
 
 const MESSAGE_ACTION_LABEL_KEYS: Record<string, string> = {
   copy: 'msgActionCopy',
@@ -1082,7 +1083,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
         button.title = t('translationHide');
         // scrollChat(messageElement, 40);
       } else if (!result.accessPromptShown) {
-        toast.error(t('translateFailedReason').replace('{0}', () => result.error || t('unknownError')));
+        toast.error(t('translateFailedReason').replace('{0}', () => failureText(result.error, t)));
       }
     } catch (error) {
       debugLogger.error('Translation error:', error);
@@ -1374,8 +1375,7 @@ export class ChatMessageObserverUI extends Singleton<ChatMessageObserverUI> {
       debugLogger.error('Default function error:', error);
 
       // Show error toast with internationalization
-      const errorMessage = error instanceof Error ? error.message : contentI18n.t('unknownError');
-      toast.error(`${contentI18n.t('functionFailed')}: ${errorMessage}`);
+      toast.error(flowFailureText(contentI18n.t('functionFailed'), error, t));
 
       // Reset button state on error
       const fallbackIcon = await this.iconManager.loadSVGIcon('settings');

@@ -6,6 +6,7 @@ import { contactLabels, labelsByIdOf } from '../../Contacts/contactsModel';
 import { buildLabelCatalog, buildTagCatalog, labelIdOf, tagsOf } from '../utils/recipientFilters';
 import { isGroupContact } from '../../../utils/contactSelectorUtils';
 import { getRecipientSafetyFlags } from '../utils/recipientSafety';
+import { formatDate } from '../../../utils/localFormat';
 
 const focus = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-wa-green';
 const smallButton = `inline-flex min-h-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-50 ${focus}`;
@@ -70,7 +71,7 @@ function RecipientRow({ contact, selected, onToggle, labelMap, tagColors, busy, 
           {info.pin && <Pin size={12} className="shrink-0 text-wa-green" />}
           <span className="truncate" title={name}>{name}</span>
           {birthday && <span className={`inline-flex shrink-0 items-center gap-1 text-[11px] ${birthdaySoon ? 'text-pink-600 dark:text-pink-300' : 'text-gray-500 dark:text-gray-400'}`}>
-            <Cake size={12} />{new Date(birthday).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
+            <Cake size={12} />{formatDate(birthday, { month: 'short', day: 'numeric' })}
           </span>}
         </span>
         <span className="block truncate text-xs text-gray-500 dark:text-gray-400" title={phone}>{phone}</span>

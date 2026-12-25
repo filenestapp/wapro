@@ -27,13 +27,13 @@ export default function LanguageSelector({
   value, onChange, placeholder, className = '', disabled = false, languages = LANGUAGES,
   clearable = true, compact = false,
 }) {
-  const { t } = useTranslation();
+  const { t, currentLanguage } = useTranslation();
   const trigger = useRef(null);
   // A previously saved locale may predate the current set of translated UI bundles.
   const selected = languages.find(lang => lang.code === value)
     || (languages === interfaceLanguages && LANGUAGES.find(lang => lang.code === value));
   const label = placeholder || t('selectLanguage');
-  const title = selected ? `${label} — ${fullLanguage(selected)}` : label;
+  const title = selected ? `${label} — ${fullLanguage(selected, currentLanguage)}` : label;
   const canClear = clearable && selected && !disabled;
 
   useLayoutEffect(() => {
@@ -42,7 +42,7 @@ export default function LanguageSelector({
   }, [disabled, value, languages, label]);
 
   const toggle = () => toggleLanguagePicker(trigger.current, {
-    languages, value, onChange,
+    languages, value, onChange, locale: currentLanguage,
     searchLanguages: t('searchLanguages'),
     noLanguagesFound: t('noLanguagesFound'),
   });

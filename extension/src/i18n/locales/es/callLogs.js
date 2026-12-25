@@ -6,7 +6,6 @@ export default {
   searchPhoneNumber: 'Buscar número de teléfono...',
   fetchCount: 'Conteo',
   callLogFetchCount: 'Número de registros de llamadas recientes para obtener del dispositivo',
-  showingItems: 'Mostrando {start} a {end} de {total} registros de llamadas',
   of: 'de',
 
   // Status and Outcomes

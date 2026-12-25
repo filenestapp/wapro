@@ -14,6 +14,7 @@ import {
   scheduledFlowSentence,
   timeRuleSentence,
 } from './utils/ruleSentences';
+import { formatDateTime } from '../../utils/localFormat';
 
 const NEW_TIME_RULE = { daysOfWeek: [1, 2, 3, 4, 5], startTime: '18:00', endTime: '09:00', message: '', enabled: true };
 
@@ -22,7 +23,7 @@ const formatNextRun = (schedule) => {
   const date = new Date(schedule.nextRunAt);
   return Number.isNaN(date.getTime())
     ? ''
-    : date.toLocaleString(undefined, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    : formatDateTime(date, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 };
 
 const AutoReply = ({ onPageChange }) => {

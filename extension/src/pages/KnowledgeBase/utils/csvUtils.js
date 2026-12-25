@@ -4,6 +4,7 @@
 
 import { debugLogger } from '../../../utils/debug';
 import Papa from 'papaparse';
+import { errorText, shownError } from '../../../utils/failureText';
 
 /**
  * Export knowledge entries to CSV
@@ -13,7 +14,7 @@ import Papa from 'papaparse';
  */
 export const exportToCSV = (knowledgeEntries, t) => {
   if (knowledgeEntries.length === 0) {
-    throw new Error(t('noKnowledgeEntries'));
+    throw shownError(t('noKnowledgeEntries'));
   }
 
   // CSV header with 4 columns
@@ -92,14 +93,14 @@ export const parseCSV = (text, t) => {
         debugLogger.log(`[CSV Import] Total entries parsed: ${entries.length}`);
 
         if (entries.length === 0) {
-          reject(new Error(t('noValidEntriesFound')));
+          reject(shownError(t('noValidEntriesFound')));
         } else {
           resolve(entries);
         }
       },
       error: (error) => {
         debugLogger.error('[CSV Import] PapaParse error:', error);
-        reject(new Error(t('importFailed')));
+        reject(shownError(t('importFailed')));
       }
     });
   });
@@ -124,13 +125,13 @@ export const handleCSVImport = (file, onSuccess, onError, t) => {
     parseCSV(text, t)
       .then(entries => {
         if (entries.length === 0) {
-          throw new Error(t('noValidEntriesFound'));
+          throw shownError(t('noValidEntriesFound'));
         }
         onSuccess(entries);
       })
       .catch(err => {
         debugLogger.error('Failed to import CSV:', err);
-        onError(err.message || t('importFailed'));
+        onError(errorText(err, t, t('importFailed')));
       });
   };
 

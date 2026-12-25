@@ -2,6 +2,7 @@ import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { customTagService } from '../../../services/customTagService';
 import { replaceTag } from '../utils/editContact';
+import { errorText } from '../../../utils/failureText';
 
 /**
  * Custom hook for managing custom tags
@@ -41,7 +42,7 @@ export const useCustomTags = (setContacts, contactService, showAlert, showConfir
       }
     } catch (error) {
       debugLogger.error('Failed to add tag:', error);
-      showAlert({ title: t('error'), message: error.message || t('failedToAddTag'), type: 'error' });
+      showAlert({ title: t('error'), message: errorText(error, t, t('failedToAddTag')), type: 'error' });
     }
   }, [customTags, showAlert, t]);
 
@@ -112,7 +113,7 @@ export const useCustomTags = (setContacts, contactService, showAlert, showConfir
       setContacts(update);
     } catch (error) {
       debugLogger.error('Failed to rename tag:', error);
-      showAlert({ title: t('error'), message: error.message || t('failedToRenameTag'), type: 'error' });
+      showAlert({ title: t('error'), message: errorText(error, t, t('failedToRenameTag')), type: 'error' });
     }
   }, [customTags, tagColors, selectedTag, contactService, showAlert, t, setContacts]);
 

@@ -10,6 +10,7 @@ import Confirm from '../../components/ui/Confirm';
 import { loadMessageForwardRules, saveMessageForwardRules } from '../../services/messageForwardingRules';
 import ForwardRuleEditor, { contactName } from './components/ForwardRuleEditor';
 import { describeMatch, isGroupChatId, newRule } from './utils/forwardRules';
+import { errorText } from '../../utils/failureText';
 
 const memberRank = (member) => (member?.isSuperAdmin ? 3 : member?.isAdmin ? 2 : 1);
 
@@ -40,7 +41,7 @@ const MessageForwarding = () => {
           setContacts(loadedContacts || []);
         }
       } catch (err) {
-        showAlert({ title: t('messageForwardingLoadFailed'), message: err?.message || t('messageForwardingLoadFailedMessage'), type: 'error' });
+        showAlert({ title: t('messageForwardingLoadFailed'), message: errorText(err, t, t('messageForwardingLoadFailedMessage')), type: 'error' });
       } finally {
         if (mounted) setLoading(false);
       }
@@ -87,7 +88,7 @@ const MessageForwarding = () => {
       if (successMessage) showAlert({ title: t('messageForwardingSaved'), message: successMessage, type: 'success' });
       return true;
     } catch (err) {
-      showAlert({ title: t('messageForwardingSaveFailed'), message: err?.message || t('messageForwardingSaveFailedMessage'), type: 'error' });
+      showAlert({ title: t('messageForwardingSaveFailed'), message: errorText(err, t, t('messageForwardingSaveFailedMessage')), type: 'error' });
       return false;
     } finally {
       setSaving(false);

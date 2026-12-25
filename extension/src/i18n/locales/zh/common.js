@@ -25,7 +25,7 @@ export default {
     roleUnavailableRetryFailed: '仍然无法读取权限，请稍后重试或联系工作空间管理员。',
     roleUnavailableRetrying: '正在重试…',
     noPermissionTitle: '无权限',
-    noPermissionDesc: '您没有权限访问该页面。',
+    noPermissionDesc: '你没有权限访问该页面。',
     confirmDelete: '确认删除',
     confirmDeleteTodo: '确定要删除"{title}"吗？',
     pleaseFillAllFields: '请填写所有必填字段',

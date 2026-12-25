@@ -93,7 +93,8 @@ export default {
     used: 'Usado',
     times: 'veces',
     pleaseFillRequiredFields: 'Por favor complete los campos requeridos (nombre y contenido)',
-    items: 'Elementos',
+    analysisHistoryCount: 'Total: {count}',
+    promptRequiredFirst: 'Selecciona un prompt',
 
     // Error Messages
     analysisTimeout: 'Tiempo de Espera Agotado',

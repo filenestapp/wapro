@@ -6,6 +6,7 @@ import { useTranslation } from '../../hooks/useTranslation';
 import { useNotification } from '../../contexts/NotificationContext';
 import { LANGUAGES } from '../../config/languageConfig';
 import LanguageSelector from './LanguageSelector';
+import { errorText } from '../../utils/failureText';
 
 /**
  * Translation Widget Component
@@ -53,7 +54,7 @@ const TranslationWidget = ({
       debugLogger.error('Translation failed:', error);
       showToast({
         title: t('error'),
-        message: error.message || t('translationFailed'),
+        message: errorText(error, t, t('translationFailed')),
         type: 'error',
         duration: 5000
       });

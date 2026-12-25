@@ -21,6 +21,7 @@ import { exportToCSV, parseCSV, handleCSVImport } from './utils/csvUtils';
 import SettingSection from './components/SettingSection';
 import KnowledgeEntriesManager from './components/KnowledgeEntriesManager';
 import TranslationManagement from './components/TranslationManagement';
+import { errorText } from '../../utils/failureText';
 
 const KnowledgeBase = () => {
   const { t, language, changeLanguage } = useTranslation();
@@ -369,7 +370,7 @@ const KnowledgeBase = () => {
       showToast({
         type: 'error',
         title: t('error'),
-        message: t('translationFailedReason', { reason: err.message })
+        message: t('translationFailedReason', { reason: errorText(err, t, t('unknownError')) })
       });
     } finally {
       setIsTranslating(false);
@@ -399,7 +400,7 @@ const KnowledgeBase = () => {
         debugLogger.error('Failed to delete translation:', err);
         showToast({
           type: 'error',
-          message: t('failedToDeleteTranslation').replace('{0}', err.message)
+          message: t('failedToDeleteTranslation').replace('{0}', errorText(err, t, t('unknownError')))
         });
       }
     }
@@ -433,7 +434,7 @@ const KnowledgeBase = () => {
       debugLogger.error('Failed to load translation:', err);
       showToast({
         type: 'error',
-        message: t('failedToLoadTranslation').replace('{0}', err.message)
+        message: t('failedToLoadTranslation').replace('{0}', errorText(err, t, t('unknownError')))
       });
     }
   };
@@ -491,7 +492,7 @@ const KnowledgeBase = () => {
         debugLogger.error('Re-translation failed:', err);
         showToast({
           type: 'error',
-          message: t('retranslationFailed').replace('{0}', err.message)
+          message: t('retranslationFailed').replace('{0}', errorText(err, t, t('unknownError')))
         });
       } finally {
         // Remove this language from the retranslating set

@@ -334,5 +334,15 @@ export const es = {
   companionSave: "Guardar",
   companionTimePassed: "Elige una hora futura.",
   companionFollowUpFailed: "El recordatorio no se guardó. Inténtalo de nuevo.",
-  stripFollowUp: "Seguimiento: {0}"
+  stripFollowUp: "Seguimiento: {0}",
+
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: 'Tardó demasiado. Inténtalo de nuevo',
+  failConnection: 'Sin conexión. Revisa la red e inténtalo de nuevo',
+  failReload: 'WA Pro se actualizó. Recarga la página',
+  failFlow: 'El flujo no está bien configurado o se eliminó',
+  failFlowStep: 'La configuración de estos pasos del flujo no es válida: {0}',
+  failPanelGone: 'Se perdió la conexión con el panel. Recarga la página',
+  failServer: 'El servidor tiene un problema',
+  failUnsure: 'No llegó un resultado a tiempo. Es posible que ya se haya ejecutado. Compruébalo antes de volver a ejecutarlo',
 };

@@ -1,12 +1,11 @@
 export default {
   // Call Logs
   callLogs: '通话记录',
-  callLogsDescription: '查看和管理您的通话记录',
+  callLogsDescription: '查看和管理你的通话记录',
   searchCallLogs: '搜索通话记录...',
   searchPhoneNumber: '搜索电话号码...',
   fetchCount: '数量',
   callLogFetchCount: '从设备获取的最近通话记录数量',
-  showingItems: '显示第 {start} - {end} 项，共 {total} 个通话记录',
   of: '共',
 
   // Status and Outcomes

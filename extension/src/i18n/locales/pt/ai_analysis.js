@@ -93,7 +93,8 @@ export default {
     used: 'Usado',
     times: 'vezes',
     pleaseFillRequiredFields: 'Por favor preencha os campos obrigatórios (nome e conteúdo)',
-    items: 'Itens',
+    analysisHistoryCount: 'Total: {count}',
+    promptRequiredFirst: 'Selecione um prompt',
 
     // Error Messages
     analysisTimeout: 'Tempo Limite Excedido',

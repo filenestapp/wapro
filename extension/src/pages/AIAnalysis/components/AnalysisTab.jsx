@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { Loader2, Play, AlertTriangle, CheckCircle, Download, X } from 'lucide-react';
 import ContactSelector from '../../../components/ContactSelector';
 import MarkdownRenderer from '../../../components/MarkdownRenderer';
+import { formatDateTime } from '../../../utils/localFormat';
 
 const AnalysisTab = ({
   t,
@@ -35,11 +36,11 @@ const AnalysisTab = ({
       return;
     }
     if (selectedContacts.length === 0) {
-      showToast('error', t('error') || 'Error', t('selectContacts') || 'Please select at least one contact');
+      showToast('error', t('error') || 'Error', t('noContactsSelected'));
       return;
     }
     if (!selectedPrompt) {
-      showToast('error', t('error') || 'Error', t('selectPrompt') || 'Please select a prompt');
+      showToast('error', t('error') || 'Error', t('promptRequiredFirst'));
       return;
     }
     onRunAnalysis();
@@ -70,11 +71,11 @@ const AnalysisTab = ({
               onChange={(e) => onMessageCountChange(Number(e.target.value))}
               className="w-full px-3 py-2 rounded-md bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-700 text-gray-900 dark:text-gray-100 outline-none focus:ring-2 focus:ring-wa-green"
             >
-              <option value={10}>10 {t('messages')}</option>
-              <option value={25}>25 {t('messages')}</option>
-              <option value={50}>50 {t('messages')}</option>
-              <option value={100}>100 {t('messages')}</option>
-              <option value={200}>200 {t('messages')}</option>
+              <option value={10}>{t('messagesNumber', { count: 10 })}</option>
+              <option value={25}>{t('messagesNumber', { count: 25 })}</option>
+              <option value={50}>{t('messagesNumber', { count: 50 })}</option>
+              <option value={100}>{t('messagesNumber', { count: 100 })}</option>
+              <option value={200}>{t('messagesNumber', { count: 200 })}</option>
             </select>
           </div>
 
@@ -227,7 +228,7 @@ const AnalysisTab = ({
                   </div>
                   <div className="text-right">
                     <div className="text-sm text-gray-500 dark:text-gray-400">
-                      {result.createdAt && new Date(result.createdAt).toLocaleString()}
+                      {result.createdAt && formatDateTime(result.createdAt)}
                     </div>
                   </div>
                 </div>

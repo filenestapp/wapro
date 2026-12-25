@@ -20,7 +20,8 @@ describe('callFormat', () => {
     expect(outcomeKey('Missed')).toBe('callOutcomeMissed');
     expect(outcomeKey('ACCEPTED_ELSEWHERE')).toBe('callOutcomeAcceptedElsewhere');
     expect(outcomeKey('acceptedelsewhere')).toBe('callOutcomeAcceptedElsewhere');
-    expect(outcomeKey('busy')).toBe('');
+    expect(outcomeKey('busy')).toBe('callOutcomeBusy');
+    expect(outcomeKey('something new')).toBe('callOutcomeUnknown');
     expect(outcomeKey(undefined)).toBe('');
   });
 });

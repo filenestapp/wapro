@@ -149,7 +149,7 @@ export const zh = {
   back: '返回',
 
   // Screenshot Messages
-  capturingTab: '正在捕获当前标签页...然后您可以选择要分享的区域',
+  capturingTab: '正在捕获当前标签页...然后你可以选择要分享的区域',
   screenshotCancelled: '用户取消了截图',
   extensionCommunicationFailed: '扩展通信失败，请重新加载页面。',
   tabCaptureFailed: '标签页捕获失败，确保标签页可见且处于活跃状态。',
@@ -344,5 +344,15 @@ export const zh = {
   companionSave: "保存",
   companionTimePassed: "请选择以后的时间。",
   companionFollowUpFailed: "提醒没有保存，请再试一次",
-  stripFollowUp: "跟进：{0}"
+  stripFollowUp: "跟进：{0}",
+
+  // Failures that are shown to the person (content/utils/failureText.ts)
+  failTimeout: '等待超时，请重试',
+  failConnection: '网络连接失败，请检查网络后重试',
+  failReload: 'WA Pro 已更新，请刷新页面',
+  failFlow: '自动流程设置有误，或已被删除',
+  failFlowStep: '自动流程第 {0} 步的设置有误',
+  failPanelGone: '和面板的连接断了，请刷新页面',
+  failServer: '服务器出错',
+  failUnsure: '没有及时收到结果，可能已经执行。请先检查，再决定是否重新运行',
 };

@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { AlertCircle, ArrowDown, ArrowUp, ChevronRight, Clock, CornerDownRight, Info, MoreHorizontal, Trash2 } from 'lucide-react';
 import { getIcon } from '../../../config/iconConfig';
+import { formatDateTime } from '../../../utils/localFormat';
+import { failureText, isUnsure } from '../../../utils/failureText';
 
 const Chip = ({ icon: Icon, title, children }) => (
   <span title={title} className="inline-flex max-w-full items-center gap-1 rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-300">
@@ -71,7 +73,7 @@ const RowMenu = ({ onMoveUp, onMoveDown, onDelete, t }) => {
   );
 };
 
-const shortTime = (date) => date.toLocaleString([], { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+const shortTime = (date) => formatDateTime(date, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 
 /** One flow as a plain sentence. Built-in flows are shown but not editable. */
 const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, onDelete, t }) => {
@@ -89,7 +91,7 @@ const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, o
           <span className="mt-0.5 block text-xs text-gray-500 dark:text-gray-400">{t('fpBuiltInNote')}</span>
         ) : (
           <span className="mt-0.5 block text-sm leading-6 text-gray-600 dark:text-gray-300">
-            {sentence.when}，{sentence.then}
+            {t('flowRowSentence', { when: sentence.when, then: sentence.then })}
           </span>
         )}
         {!builtIn && (nextName || sentence.nextRunAt || workflow.description) && (
@@ -103,7 +105,9 @@ const FlowRow = ({ workflow, sentence, nextName, onOpen, onMoveUp, onMoveDown, o
         {!builtIn && sentence.lastError && (
           <span className="mt-1 flex items-start gap-1 text-xs leading-5 text-[#B42318] dark:text-red-300">
             <AlertCircle className="mt-1 h-3 w-3 flex-none" aria-hidden="true" />
-            <span className="min-w-0 break-words">{t('fpLastRunError', { reason: sentence.lastError })}</span>
+            <span className="min-w-0 break-words">{isUnsure(sentence.lastError)
+              ? t('fpLastRunUnsure', { reason: failureText(sentence.lastError, t) })
+              : t('fpLastRunError', { reason: failureText(sentence.lastError, t) })}</span>
           </span>
         )}
       </span>

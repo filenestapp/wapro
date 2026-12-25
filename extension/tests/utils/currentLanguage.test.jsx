@@ -8,7 +8,7 @@ import { translations } from '../../src/i18n/translations';
 import { settingService } from '../../src/services/settingService';
 import * as database from '../../src/utils/database';
 import { t } from '../../src/utils/translation';
-import { sendFailureText } from '../../src/utils/sendFailureText';
+import { failureText } from '../../src/utils/failureText';
 import { validateWorkflowGraph } from '../../src/pages/Workflows/utils/workflowGraph';
 
 const Page = () => {
@@ -46,14 +46,14 @@ describe('texts that are stored in English', () => {
   };
 
   it('translates the known reasons of a failed send and keeps the others', () => {
-    expect(sendFailureText('Skipped blocked contact', zh)).toBe(translations.zh.sendFailBlocked);
-    expect(sendFailureText('Failed to send text message to Ann', zh)).toBe(translations.zh.sendFailText);
-    expect(sendFailureText('Message send failed', zh)).toBe(translations.zh.sendFailOther);
-    expect(sendFailureText('File message send failed', zh)).toBe(translations.zh.sendFailFile);
-    expect(sendFailureText('Reaction send failed', zh)).toBe(translations.zh.sendFailOther);
-    expect(sendFailureText('WAPro is not ready', zh)).toBe(translations.zh.sendFailNotReady);
-    expect(sendFailureText('No LID for user', zh)).toBe('No LID for user');
-    expect(sendFailureText(undefined, zh)).toBeUndefined();
+    expect(failureText('Skipped blocked contact', zh)).toBe(translations.zh.sendFailBlocked);
+    expect(failureText('Failed to send text message to Ann', zh)).toBe(translations.zh.sendFailText);
+    expect(failureText('Message send failed', zh)).toBe(translations.zh.sendFailOther);
+    expect(failureText('File message send failed', zh)).toBe(translations.zh.sendFailFile);
+    expect(failureText('Reaction send failed', zh)).toBe(translations.zh.sendFailOther);
+    expect(failureText('WAPro is not ready', zh)).toBe(translations.zh.sendFailNotReady);
+    expect(failureText('No LID for user', zh)).toBe('No LID for user');
+    expect(failureText(undefined, zh)).toBeUndefined();
   });
 
   it('explains the errors of a flow with the name of the step', () => {

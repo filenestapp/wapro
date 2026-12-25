@@ -264,7 +264,7 @@ export default function AccountCenter({ account, onPlan }) {
               <h3 className="sr-only">{t('accountCenterEmail')}</h3>
               <div className="font-semibold" dir="auto">{address}</div>
               <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                {session.role && <span className={accentChip}>{Object.hasOwn(roles, session.role) ? t(roles[session.role]) : session.role}</span>}
+                {session.role && <span className={accentChip}>{Object.hasOwn(roles, session.role) ? t(roles[session.role]) : t('valueUnknown')}</span>}
                 {!email?.missing && (typeof email?.emailVerified === 'boolean' ? (
                   <span className={email.emailVerified ? accentChip : warningChip}>
                     {email.emailVerified && <BadgeCheck size={13} aria-hidden="true" />}

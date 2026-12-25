@@ -5,6 +5,7 @@ import { aiChatService } from '../../../services/aiChatService';
 import { hybridDataProvider } from '../../../services/dataProviders/hybridProvider';
 import { EMAIL_VERIFICATION_REQUIRED, isPaywallErrorCode } from '../../../services/apiClient';
 import DEFAULT_PROMPTS from '../utils/defaultPrompts';
+import { errorText } from '../../../utils/failureText';
 
 const INITIAL_PROMPT_FORM = {
   name: '',
@@ -238,7 +239,7 @@ export const useAIAnalysis = (t) => {
       setPromptForm({ ...INITIAL_PROMPT_FORM });
     } catch (error) {
       debugLogger.error('Failed to save prompt:', error);
-      showToast('error', t('error'), error.message);
+      showToast('error', t('error'), errorText(error, t, t('apiErrorUnexpected')));
     }
   };
 
@@ -275,7 +276,7 @@ export const useAIAnalysis = (t) => {
         showToast('success', t('success'), t('promptDeleted'));
       } catch (error) {
         debugLogger.error('Failed to delete prompt:', error);
-        showToast('error', t('error'), error.message);
+        showToast('error', t('error'), errorText(error, t, t('apiErrorUnexpected')));
       }
     }
     setDeletePromptState(INITIAL_DELETE_PROMPT);
@@ -303,7 +304,7 @@ export const useAIAnalysis = (t) => {
         showToast('success', t('success'), t('deleteHistory'));
       } catch (error) {
         debugLogger.error('Failed to delete history:', error);
-        showToast('error', t('error'), error.message);
+        showToast('error', t('error'), errorText(error, t, t('apiErrorUnexpected')));
       }
     }
     setDeleteHistoryState(INITIAL_DELETE_HISTORY);
@@ -315,12 +316,12 @@ export const useAIAnalysis = (t) => {
 
   const handleRunAnalysis = async () => {
     if (filteredContacts.length === 0) {
-      showToast('error', t('error'), t('selectContacts'));
+      showToast('error', t('error'), t('noContactsSelected'));
       return;
     }
 
     if (!selectedPrompt) {
-      showToast('error', t('error'), t('selectPrompt'));
+      showToast('error', t('error'), t('promptRequiredFirst'));
       return;
     }
 
@@ -375,7 +376,7 @@ export const useAIAnalysis = (t) => {
 
       buildResult = () => ({
         title: `${t('aiAnalysis')} - ${prompt.name}`,
-        description: `${t('analyzed')} ${filteredContacts.length} ${t('contacts')}, ${analysisRequest.messageCount} ${t('messages')}`,
+        description: t('analysisSummary', { contacts: filteredContacts.length, messages: analysisRequest.messageCount }),
         promptId: prompt.id,
         promptName: prompt.name,
         promptType: prompt.type,
@@ -495,7 +496,7 @@ export const useAIAnalysis = (t) => {
         errorMessage = t('noDataError') || 'No Data Available';
         errorDetails = t('noDataErrorMessage') || 'No messages found for the selected contacts. Try selecting different contacts or adjusting the message count.';
       } else {
-        errorDetails = (error?.code !== 'AI_STREAM_ERROR' && rawMessage) || t('analysisFailedMessage') || 'An unexpected error occurred during analysis. Please try again.';
+        errorDetails = error?.code === 'AI_STREAM_ERROR' ? t('analysisFailedMessage') : errorText(error, t, t('analysisFailedMessage'));
       }
 
       showToast('error', errorMessage, errorDetails, 8000);

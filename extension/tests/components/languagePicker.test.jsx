@@ -20,20 +20,22 @@ describe('language picker', () => {
         <InterfaceLanguageSelector />
       </form>
     );
-    const trigger = screen.getByRole('button', { name: /English$/ });
+    const trigger = screen.getByRole('button', { name: /English/ });
     expect(trigger.textContent).toBe('🇬🇧 EN');
     fireEvent.click(trigger);
     const input = screen.getByRole('combobox');
     expect(container.contains(input)).toBe(false);
     expect(document.activeElement).toBe(input);
     expect(screen.getAllByRole('option')).toHaveLength(LANGUAGES.length);
-    expect(screen.queryByText('English (English)')).toBeNull();
+    expect(screen.queryByText('中文 (中文)')).toBeNull();
     fireEvent.input(input, { target: { value: 'not found' } });
     expect(screen.getByRole('status').textContent).toBe('未找到语言');
     fireEvent.keyDown(input, {key: 'Enter'});
     expect(onChange).not.toHaveBeenCalled();
     fireEvent.input(input, { target: { value: 'japanese' } });
-    expect(screen.getByRole('option').textContent).toContain('日本語');
+    expect(screen.getByRole('option').textContent).toContain('日本語 (日语)');
+    fireEvent.input(input, { target: { value: '法语' } });
+    expect(screen.getByRole('option').textContent).toContain('Français (法语)');
     fireEvent.input(input, { target: { value: '日本語' } });
     fireEvent.keyDown(input, {key: 'Enter', isComposing: true});
     expect(onChange).not.toHaveBeenCalled();
@@ -44,7 +46,7 @@ describe('language picker', () => {
     expect(changeLanguage).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: /界面语言/ }));
     expect(screen.getAllByRole('option')).toHaveLength(Object.keys(translations).length);
-    fireEvent.click(screen.getByText('English'));
+    fireEvent.click(screen.getByText('English (英语)'));
     expect(changeLanguage).toHaveBeenCalledWith('en');
     expect(onChange).toHaveBeenCalledTimes(1);
   });

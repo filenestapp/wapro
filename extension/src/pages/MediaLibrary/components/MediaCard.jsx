@@ -3,6 +3,8 @@ import { debugLogger } from '../../../utils/debug';
 import { useTranslation } from '../../../hooks/useTranslation';
 import { useContactCache } from '../../../hooks/useContactCache';
 import { File, Folder, Image, Music, Video, User, Check } from 'lucide-react';
+import { formatDate } from '../../../utils/localFormat';
+import { valueLabel } from '../../../utils/valueLabels';
 
 /**
  * Media Card Component
@@ -16,7 +18,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
   const [contactName, setContactName] = useState(null);
 
   // Format date function
-  const formatDate = (dateString) => {
+  const describeAge = (dateString) => {
     if (!dateString) return '';
     const date = new Date(dateString);
     const now = new Date();
@@ -35,7 +37,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
     } else if (diffDays < 7) {
       return t('daysAgo', { count: diffDays });
     } else {
-      return date.toLocaleDateString();
+      return formatDate(date);
     }
   };
 
@@ -158,7 +160,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
       <div className="flex flex-col items-center justify-center h-full bg-gray-100 dark:bg-gray-700">
         <span className="text-4xl mb-2">{getMediaIcon(media.type)}</span>
         <span className="text-xs text-center text-gray-600 dark:text-gray-400 px-2">
-          {media.type.toUpperCase()}
+          {valueLabel('mediaType', media.type, t)}
         </span>
       </div>
     );
@@ -235,7 +237,7 @@ const MediaCard = ({ media, isSelected, onSelect, onEdit, onPreview, onDelete, a
           <span>{formatFileSize(media.size)}</span>
           {media.createdAt && (
             <span className="text-gray-400">
-              {formatDate(media.createdAt)}
+              {describeAge(media.createdAt)}
             </span>
           )}
         </div>
