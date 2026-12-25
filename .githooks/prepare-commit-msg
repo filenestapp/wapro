@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Refuses every commit on main and in the primary checkout, which only follows main.
+# This hook also runs for merges, cherry-picks and reverts. A fast-forward update creates no commit.
+# Enable it once per clone: git config core.hooksPath .githooks
+set -euo pipefail
+
+if [[ "$(git branch --show-current)" == main ]]; then
+  echo 'Commit refused: main changes only through pull requests. Use a worktree and a task branch.' >&2
+  exit 1
+fi
+# Only the primary checkout keeps its Git directory as the common one.
+if [[ "$(git rev-parse --path-format=absolute --git-dir)" == "$(git rev-parse --path-format=absolute --git-common-dir)" ]]; then
+  echo 'Commit refused: this is the primary checkout. Use a worktree and a task branch.' >&2
+  exit 1
+fi

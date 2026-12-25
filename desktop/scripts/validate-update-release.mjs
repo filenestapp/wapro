@@ -1,6 +1,8 @@
 import { execFileSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { normalizePlatform } from './build-configuration.mjs';
+import { assertNewerThanPublished } from './published-version.mjs';
 
 export function validateUpdateReleaseEnvironment({
   environment = process.env,
@@ -96,6 +98,11 @@ export function validateUpdateReleaseEnvironment({
   return parsedUpdaterUrl.href;
 }
 
+export async function assertPublishableVersion(updateUrl, targetPlatform = process.platform) {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  await assertNewerThanPublished({ updateUrl, targetPlatform, version });
+}
+
 function validateMacNotarizationCredentials(environment) {
   const credentialSets = [
     {
@@ -153,9 +160,11 @@ if (
   const platformArgument = process.argv.find((argument) =>
     argument.startsWith('--platform=')
   );
-  const updateUrl = validateUpdateReleaseEnvironment({
-    requirePublishing: !process.argv.includes('--build-only'),
-    targetPlatform: platformArgument?.slice('--platform='.length),
-  });
+  const requirePublishing = !process.argv.includes('--build-only');
+  const targetPlatform = platformArgument?.slice('--platform='.length);
+  const updateUrl = validateUpdateReleaseEnvironment({ requirePublishing, targetPlatform });
+  if (requirePublishing) {
+    await assertPublishableVersion(updateUrl, targetPlatform);
+  }
   console.info(`Validated the production update feed at ${updateUrl}`);
 }

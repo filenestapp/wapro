@@ -9,6 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse as parseYAML } from 'yaml';
 import { normalizePlatform } from './build-configuration.mjs';
+import { assertNewerThanPublished, updateMetadataNames } from './published-version.mjs';
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const desktopDirectory = path.resolve(scriptDirectory, '..');
@@ -30,15 +31,15 @@ const targetPlatform = normalizePlatform(
 const platformConfiguration = {
   mac: {
     apiPlatform: 'mac',
-    metadataName: 'latest-mac.yml',
+    metadataName: updateMetadataNames.mac,
   },
   windows: {
     apiPlatform: 'windows',
-    metadataName: 'latest.yml',
+    metadataName: updateMetadataNames.windows,
   },
   linux: {
     apiPlatform: 'linux',
-    metadataName: 'latest-linux.yml',
+    metadataName: updateMetadataNames.linux,
   },
 }[targetPlatform];
 
@@ -68,6 +69,12 @@ if (metadata.version !== packageJson.version) {
     `Update metadata version ${metadata.version} does not match desktop version ${packageJson.version}.`
   );
 }
+
+await assertNewerThanPublished({
+  updateUrl: process.env.WA_PRO_UPDATE_URL,
+  targetPlatform,
+  version: packageJson.version,
+});
 
 const metadataFilenames = new Set(
   (metadata.files || []).map((file) => validateLocalFilename(file.url))

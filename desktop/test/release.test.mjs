@@ -21,18 +21,6 @@ test('creates a production release plan for a complete macOS build', () => {
   assert.equal(plan.platform, 'mac');
   assert.equal(plan.architecture, 'all');
   assert.equal(plan.publish, true);
-  assert.equal(plan.incrementVersion, true);
-});
-
-test('supports publishing a coordinated second platform without a version increment', () => {
-  const options = parseReleaseArguments([
-    '--platform=windows',
-    '--no-increment',
-    '--publish',
-  ]);
-
-  assert.equal(options.incrementVersion, false);
-  assert.equal(options.publish, true);
 });
 
 test('rejects an update publish for a development build', () => {
@@ -42,14 +30,13 @@ test('rejects an update publish for a development build', () => {
   );
 });
 
-test('supports an unsigned macOS build without incrementing the version', () => {
+test('supports an unsigned macOS build', () => {
   const options = parseReleaseArguments([
     '--platform=mac',
     '--skip-signing',
   ]);
 
   assert.equal(options.skipSigning, true);
-  assert.equal(options.incrementVersion, false);
   assert.equal(options.publish, false);
 });
 

@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { normalizePlatform, resolveBuildConfiguration } from './build-configuration.mjs';
-import { validateUpdateReleaseEnvironment } from './validate-update-release.mjs';
+import { assertPublishableVersion, validateUpdateReleaseEnvironment } from './validate-update-release.mjs';
 
 const scriptDirectory = path.dirname(fileURLToPath(import.meta.url));
 const desktopDirectory = path.resolve(scriptDirectory, '..');
@@ -14,7 +14,6 @@ export function parseReleaseArguments(argv) {
     architecture: 'all',
     channel: 'production',
     environmentFile: null,
-    incrementVersion: true,
     platform: 'current',
     publish: false,
     publishOnly: false,
@@ -33,16 +32,10 @@ export function parseReleaseArguments(argv) {
     if (argument === '--publish-only') {
       options.publish = true;
       options.publishOnly = true;
-      options.incrementVersion = false;
-      continue;
-    }
-    if (argument === '--no-increment') {
-      options.incrementVersion = false;
       continue;
     }
     if (argument === '--skip-signing') {
       options.skipSigning = true;
-      options.incrementVersion = false;
       continue;
     }
     if (argument === '--help' || argument === '-h') {
@@ -140,27 +133,18 @@ async function main() {
   printPlan(plan);
 
   if (plan.channel === 'production' && !plan.publishOnly && !plan.skipSigning) {
-    validateUpdateReleaseEnvironment({
+    const updateUrl = validateUpdateReleaseEnvironment({
       environment,
       requirePublishing: plan.publish,
       targetPlatform: plan.platform,
     });
+    if (plan.publish) {
+      await assertPublishableVersion(updateUrl, plan.platform);
+    }
   }
 
   if (!plan.publishOnly) {
     if (plan.channel === 'production') {
-      const extensionVersionArguments = [
-        '--prefix',
-        '../extension',
-        'run',
-        'update:version',
-        '--',
-        'production',
-      ];
-      if (!plan.incrementVersion) {
-        extensionVersionArguments.push('--no-increment');
-      }
-      runNpm(extensionVersionArguments, environment);
       runNpm(['run', 'prepare:prod'], environment);
       const outputKind = plan.skipSigning ? 'dist' : 'update';
       const buildArguments = [
@@ -292,7 +276,7 @@ function printPlan(plan) {
   console.info(
     `WA Pro release plan: ${action}; channel=${plan.channel}; ` +
       `platform=${plan.platform}; arch=${plan.architecture}; ` +
-      `incrementVersion=${plan.incrementVersion}; skipSigning=${plan.skipSigning}.`
+      `skipSigning=${plan.skipSigning}.`
   );
 }
 
@@ -308,7 +292,6 @@ Options:
                                       Target architecture set (default: all)
   --publish                          Upload update artifacts to R2 and publish metadata
   --publish-only --release-dir=PATH  Publish an existing production release directory
-  --no-increment                     Keep the current version for a coordinated second platform build
   --skip-signing                     macOS build only: skip signing and notarization; cannot publish
   --notes="Text"                     Release notes for the update feed
   --notes-file=PATH                  Read release notes from a UTF-8 text file
@@ -316,7 +299,7 @@ Options:
 
 Examples:
   npm run release -- --platform=mac --publish --notes="Bug fixes"
-  npm run release -- --platform=windows --no-increment --publish
+  npm run release -- --platform=windows --publish
   npm run release -- --platform=mac --skip-signing
   npm run release -- --env-file=../private/wa-pro-release.env --platform=mac --publish
   npm run release -- --channel=development --platform=mac

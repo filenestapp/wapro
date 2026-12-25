@@ -8,7 +8,7 @@ const sharedArguments = process.argv.slice(2);
 
 rejectConflictingArguments(sharedArguments);
 runRelease(['--platform=mac', '--publish', ...sharedArguments]);
-runRelease(['--platform=windows', '--no-increment', '--publish', ...sharedArguments]);
+runRelease(['--platform=windows', '--publish', ...sharedArguments]);
 
 function runRelease(argumentsList) {
   console.info(`\n> ${process.execPath} scripts/release.mjs ${argumentsList.join(' ')}`);
@@ -29,14 +29,13 @@ function rejectConflictingArguments(argumentsList) {
   const conflicts = argumentsList.filter((argument) => {
     return argument === '--publish' ||
       argument === '--publish-only' ||
-      argument === '--no-increment' ||
       argument === '--skip-signing' ||
       argument.startsWith('--platform=') ||
       argument.startsWith('--channel=');
   });
   if (conflicts.length > 0) {
     throw new Error(
-      `release:all controls platform, channel, publishing, and version increment. ` +
+      `release:all controls platform, channel, and publishing. ` +
         `Remove: ${conflicts.join(', ')}.`
     );
   }
