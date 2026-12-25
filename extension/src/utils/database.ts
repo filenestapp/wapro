@@ -409,8 +409,8 @@ export const initializeDatabase = async (
   userId: string,
   options?: {
     skipDefaults?: boolean;
-    /** Settings that a new database starts with instead of the usual ones. */
-    defaults?: Record<string, unknown>;
+    /** Settings of another account that a new database starts with. They are not uploaded, see settingsSyncManager.ts. */
+    copied?: Record<string, unknown>;
   }
 ) => {
   try {
@@ -499,8 +499,8 @@ export const initializeDatabase = async (
     if (!skipDefaults) {
       
       const defaultSettings = [
-        { key: 'theme', value: options?.defaults?.theme ?? 'system' },
-        { key: 'language', value: options?.defaults?.language ?? 'en' },
+        { key: 'theme', value: 'system' },
+        { key: 'language', value: 'en' },
         { key: 'autoSave', value: true },
         { key: 'notificationsEnabled', value: true },
         { key: 'messageDelay', value: 2000 },
@@ -513,6 +513,7 @@ export const initializeDatabase = async (
           // Use put instead of add to avoid "Key already exists" error
           await db.settings.put({
             ...setting,
+            ...(options?.copied && setting.key in options.copied && { value: options.copied[setting.key], copied: true }),
             updatedAt: new Date(),
           });
         } catch (error: any) {

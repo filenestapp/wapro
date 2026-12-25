@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 import { useTranslation } from '../hooks/useTranslation';
-import { STARTED_EMPTY_KEY } from '../services/accountDatabase';
+import { STARTED_EMPTY_KEY } from '../services/account';
 import { settingService } from '../services/settingService';
 import { db } from '../utils/database';
 import { debugLogger } from '../utils/debug';

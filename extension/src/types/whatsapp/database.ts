@@ -159,6 +159,8 @@ export interface DbSetting {
   key: string;
   value: any;
   updatedAt: Date;
+  /** From the database of another account. Not a choice of this one, so it is not uploaded. */
+  copied?: boolean;
 }
 
 export interface DbMessageForwardRule {

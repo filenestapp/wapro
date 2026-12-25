@@ -6,8 +6,9 @@ import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
 import UpgradeModal from '../../src/components/billing/UpgradeModal';
-import { setCover } from '../../src/services/access';
+import { setConnection, setCover } from '../../src/services/access';
 import * as accountDatabase from '../../src/services/accountDatabase';
+import * as currentAccountModule from '../../src/services/currentAccount';
 import * as accountSwitch from '../../src/services/accountSwitch';
 import { authService } from '../../src/services/authService';
 import { PLAN_READ_WAIT_MS, billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
@@ -146,6 +147,35 @@ describe('AuthModal post-sign-in checkout continuation', () => {
       nobodyGoesOn();
     });
 
+    it('says afterwards that the payment page did not open, once and only to the account', async () => {
+      signInSucceeds('login');
+      billingService.createCheckoutSession.mockRejectedValue(new Error('down'));
+      vi.spyOn(currentAccountModule, 'currentAccount').mockReturnValue('7:2');
+      const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
+      await waitFor(() => expect(steps).toEqual(['reload']));
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      nobodyGoesOn();
+      const start = async () => {
+        cleanup();
+        setCover(null);
+        setConnection('none');
+        renderBillingModals();
+        act(() => setConnection('connected'));
+        await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+        return screen.queryByRole('dialog');
+      };
+      const kept = sessionStorage.getItem('wapro_upgrade_after_reload');
+      const dialog = await start();
+      expect(within(dialog).getByRole('radio', { name: /Yearly/ })).toBeChecked();
+      expect(within(dialog).getByRole('alert')).toBeInTheDocument();
+      expect(await start()).toBeNull();
+      sessionStorage.setItem('wapro_upgrade_after_reload', kept);
+      currentAccountModule.currentAccount.mockReturnValue('7:3');
+      expect(await start()).toBeNull();
+      expect(sessionStorage.getItem('wapro_upgrade_after_reload')).toBeNull();
+      setConnection('none');
+    });
+
     it('waits until the notice about the payment is closed', async () => {
       signInSucceeds('login', { planCode: 'pro', effectivePlanCode: 'pro', status: 'active' });
       const nobodyGoesOn = await signIn({ planCode: 'business', interval: 'year' });
@@ -158,15 +188,18 @@ describe('AuthModal post-sign-in checkout continuation', () => {
   });
 
   it('says that the content made before will belong to the first account', async () => {
-    const waits = vi.spyOn(accountDatabase, 'waitsForOwner').mockReturnValue(true);
+    const waits = vi.spyOn(accountDatabase, 'readOwner').mockResolvedValue(undefined);
     renderBillingModals();
     dispatchEvent('billing:open-auth', { mode: 'login' });
     expect(await screen.findByText(translations.en.authContentBefore)).toBeInTheDocument();
     cleanup();
-    waits.mockReturnValue(false);
     renderBillingModals();
     dispatchEvent('billing:open-auth', { mode: 'login' });
-    await screen.findByLabelText('Email');
+    await screen.findByText(translations.en.authContentBefore);
+    // Another tab has connected the first account meanwhile.
+    waits.mockResolvedValue('7:1');
+    await act(async () => { window.dispatchEvent(new StorageEvent('storage', { key: 'x' })); });
+    expect(screen.getByLabelText('Email')).toBeInTheDocument();
     expect(screen.queryByText(translations.en.authContentBefore)).not.toBeInTheDocument();
   });
 

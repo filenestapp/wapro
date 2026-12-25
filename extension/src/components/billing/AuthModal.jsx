@@ -2,11 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
 import { isLeaving } from '../../services/access';
-import { waitsForOwner } from '../../services/accountDatabase';
+import { readOwner } from '../../services/accountDatabase';
 import { switchAccount } from '../../services/accountSwitch';
 import { GoogleAccountMismatchError, StaleSignInError, authService } from '../../services/authService';
 import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
 import { openPaymentPage } from './paymentPage';
+import { keepUpgrade, takeUpgrade } from './upgradeAfterReload';
+import { useConnection } from '../../hooks/useAccess';
+import { currentAccount } from '../../services/currentAccount';
 import {
   EMAIL_VERIFICATION_REQUIRED,
   EMAIL_VERIFICATION_REQUIRED_EVENT,
@@ -103,6 +106,7 @@ const AuthModal = () => {
   // clears it when the send finishes or the field unmounts.
   const [codeSending, setCodeSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
+  const [firstAccount, setFirstAccount] = useState(false);
   // Translation key of the success message (shown in the current language).
   const [successMsg, setSuccessMsg] = useState('');
   // Google sign-in that needs an email code: the ID token (extension) or the desktop flag.
@@ -213,6 +217,31 @@ const AuthModal = () => {
     window.addEventListener('billing:open-auth', handleOpen);
     return () => window.removeEventListener('billing:open-auth', handleOpen);
   }, []);
+
+  // Whether what is in the open database goes to the account that signs in now. Another tab may be faster.
+  useEffect(() => {
+    if (!isOpen) return undefined;
+    let mounted = true;
+    const check = () => readOwner().then(owner => { if (mounted) setFirstAccount(!owner); });
+    check();
+    window.addEventListener('storage', check);
+    return () => {
+      mounted = false;
+      window.removeEventListener('storage', check);
+    };
+  }, [isOpen]);
+
+  // The payment page could not be opened before the panel was loaded again.
+  const connection = useConnection();
+  useEffect(() => {
+    if (connection !== 'connected' || isLeaving()) return undefined;
+    // After the upgrade dialog is there as well.
+    const timer = setTimeout(() => {
+      const detail = takeUpgrade(currentAccount());
+      if (detail) window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail }));
+    });
+    return () => clearTimeout(timer);
+  }, [connection]);
 
   const close = () => {
     attemptRef.current += 1;
@@ -477,7 +506,9 @@ const AuthModal = () => {
 
     // The dialog is closed: whoever waited for this sign-in (e.g. a CSV send) may continue,
     // unless the user signed out or another sign-in started meanwhile.
-    if (checkoutCurrent() && !isLeaving()) {
+    if (isLeaving()) {
+      if (reopenUpgrade && checkoutCurrent()) keepUpgrade(currentAccount(), reopenUpgrade);
+    } else if (checkoutCurrent()) {
       window.dispatchEvent(new CustomEvent('auth:dialog-signed-in'));
       if (reopenUpgrade && checkoutCurrent()) {
         window.dispatchEvent(new CustomEvent('billing:open-upgrade', { detail: reopenUpgrade }));
@@ -899,7 +930,7 @@ const AuthModal = () => {
             </div>
           )}
 
-          {waitsForOwner() && mode !== 'reset' && (
+          {firstAccount && mode !== 'reset' && (
             <p className="mb-4 text-xs text-gray-500 dark:text-gray-400">{t('authContentBefore')}</p>
           )}
 

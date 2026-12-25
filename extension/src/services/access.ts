@@ -7,9 +7,10 @@
  * Why the panel shows one page instead of its content. The first four are answers of the server. The others are about an
  * account that does not work with the open database. `CONNECTING`: the server has not connected it to the number yet.
  * `SWITCHING`: it has, and the panel is loaded again. `CHANGED_ELSEWHERE`: only the person can load it again.
+ * `NOT_SAVED`: the browser could not save the sign-in, so loading the panel again would not find it.
  */
 export type CoverReason = 'SEAT_LIMIT_REACHED' | 'SEAT_DISABLED' | 'WHATSAPP_MISMATCH' | 'WORKSPACE_INACTIVE'
-  | 'CONNECTING' | 'SWITCHING' | 'CHANGED_ELSEWHERE';
+  | 'CONNECTING' | 'SWITCHING' | 'CHANGED_ELSEWHERE' | 'NOT_SAVED';
 
 /** How far a signed-in account is with the open number. `asked`: the person has to answer the question about a seat. */
 export type Connection = 'none' | 'connecting' | 'waiting' | 'asked' | 'connected';
@@ -40,8 +41,8 @@ export function setConnection(next: Connection): void {
   announce();
 }
 
-/** This page does not work any more. It is loaded again, or waits for the person to do it. */
-export const isLeaving = (): boolean => cover === 'SWITCHING' || cover === 'CHANGED_ELSEWHERE';
+/** The account is connected, but not with the open database. The panel is loaded again, or waits for the person. */
+export const isLeaving = (): boolean => cover === 'SWITCHING' || cover === 'CHANGED_ELSEWHERE' || cover === 'NOT_SAVED';
 
 /** Requests, events and sync. Without an account they work as far as the server allows it. */
 export const mayUseCloud = (): boolean => !cover && (connection === 'none' || connection === 'connected');

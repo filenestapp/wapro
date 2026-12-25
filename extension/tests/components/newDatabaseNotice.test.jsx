@@ -3,7 +3,7 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import NewDatabaseNotice from '../../src/components/NewDatabaseNotice';
-import { STARTED_EMPTY_KEY } from '../../src/services/accountDatabase';
+import { STARTED_EMPTY_KEY } from '../../src/services/account';
 import { settingService } from '../../src/services/settingService';
 import { closeUserDatabase, db, initializeDatabase } from '../../src/utils/database';
 

@@ -144,6 +144,8 @@ describe('today waiting dismiss persistence', () => {
     expect(loaded).toEqual({ 'a@c.us': now - 100 })
     expect(JSON.parse(store.get(DISMISSED_WAITING_STORAGE_KEY) || '{}')).toEqual({ 'a@c.us': now - 100 })
 
+    expect(loadDismissedWaiting(mockStorage, 'another-database')).toEqual({})
+
     // Dismissed chat stays hidden for same timestamp.
     expect(filterDismissedWaiting(items, loaded).map((c) => c.chatId)).toEqual(['b@c.us'])
 

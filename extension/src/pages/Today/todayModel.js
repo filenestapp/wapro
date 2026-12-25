@@ -128,17 +128,18 @@ export function enabledReplies(replies, now) {
     .sort((a, b) => Number(b.activeNow) - Number(a.activeNow));
 }
 
-export const DISMISSED_WAITING_STORAGE_KEY = 'wapro_today_dismissed_waiting';
+export const DISMISSED_WAITING_STORAGE_KEY = 'wapro_today_dismissed_waiting:';
 const DISMISSED_RETENTION_SECONDS = 14 * 24 * 60 * 60;
 
 /**
  * Load `{ [chatId]: dismissedTimestampSec }` from storage safely.
  * @param {Storage | null} storage
+ * @param {string} [database] its name: each account has its own list
  */
-export function loadDismissedWaiting(storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+export function loadDismissedWaiting(storage = typeof localStorage !== 'undefined' ? localStorage : null, database = '') {
   if (!storage) return {};
   try {
-    const raw = storage.getItem(DISMISSED_WAITING_STORAGE_KEY);
+    const raw = storage.getItem(DISMISSED_WAITING_STORAGE_KEY + database);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
@@ -158,10 +159,10 @@ export function loadDismissedWaiting(storage = typeof localStorage !== 'undefine
  * @param {Record<string, number>} dismissedMap
  * @param {Storage | null} storage
  */
-export function saveDismissedWaiting(dismissedMap, storage = typeof localStorage !== 'undefined' ? localStorage : null) {
+export function saveDismissedWaiting(dismissedMap, storage = typeof localStorage !== 'undefined' ? localStorage : null, database = '') {
   if (!storage) return;
   try {
-    storage.setItem(DISMISSED_WAITING_STORAGE_KEY, JSON.stringify(dismissedMap || {}));
+    storage.setItem(DISMISSED_WAITING_STORAGE_KEY + database, JSON.stringify(dismissedMap || {}));
   } catch {
     // Ignore storage quota or restricted-context errors.
   }

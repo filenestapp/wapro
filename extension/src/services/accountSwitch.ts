@@ -1,4 +1,4 @@
-import { setCover } from './access';
+import { getCover, setCover } from './access';
 import { accountOf } from './account';
 import { saveLastAccount } from './accountDatabase';
 import { mayReloadFor } from './auth/reloadOnce';
@@ -19,6 +19,8 @@ let switching: Promise<void> | undefined;
  * is ended and the panel is loaded again. The panel is covered already.
  */
 export function switchAccount(): Promise<void> {
+  // Only the person can go on, see AccountCover.jsx.
+  if (getCover() === 'NOT_SAVED') return Promise.resolve();
   switching ??= endAndReload().finally(() => { switching = undefined; });
   return switching;
 }

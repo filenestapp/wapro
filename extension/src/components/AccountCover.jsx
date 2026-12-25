@@ -16,8 +16,9 @@ const REASONS = {
   CONNECTING: 'accessConnecting',
   SWITCHING: 'accessSwitching',
   CHANGED_ELSEWHERE: 'accessChangedElsewhere',
+  NOT_SAVED: 'accessNotSaved',
 };
-const TITLES = { CONNECTING: 'accessConnectingTitle', SWITCHING: 'accessSwitchingTitle', CHANGED_ELSEWHERE: 'accessChangedTitle' };
+const TITLES = { CONNECTING: 'accessConnectingTitle', SWITCHING: 'accessSwitchingTitle', CHANGED_ELSEWHERE: 'accessChangedTitle', NOT_SAVED: 'accessNotSavedTitle' };
 
 /** The way back to the account that was used before, if there is one. Else the person is signed out. */
 export const giveUpAccount = () => appStartupManager.giveUpSignIn({ id: getOpenNumber() });
@@ -64,6 +65,7 @@ export default function AccountCover({ cover, mayBuySeats, onClose }) {
   };
 
   const changed = cover === 'CHANGED_ELSEWHERE';
+  const notSaved = cover === 'NOT_SAVED';
   const connecting = cover === 'CONNECTING';
   const asked = connecting && connection === 'asked';
   // Before the number is known, and while the first try runs, there is nothing to decide.
@@ -88,7 +90,7 @@ export default function AccountCover({ cover, mayBuySeats, onClose }) {
         {waits && <Loader2 size={18} className="mx-auto mt-4 animate-spin text-wa-green" aria-hidden="true" />}
         <p role="status" className="mt-2 min-h-5 text-sm text-[#B42318] dark:text-red-300">{failed && t('accessStillRefused')}</p>
         <div className="mt-3 flex flex-wrap items-center justify-center gap-3 text-sm">
-          {waits ? null : asked ? (
+          {waits || notSaved ? null : asked ? (
             <button type="button" onClick={() => appStartupManager.askAgain()} className={primary}>{t('accessContinue')}</button>
           ) : changed ? (
             <button type="button" onClick={() => window.location.reload()} className={primary}>{t('accessReload')}</button>
@@ -114,7 +116,7 @@ export default function AccountCover({ cover, mayBuySeats, onClose }) {
         <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 text-sm">
           {!changed && cover !== 'SWITCHING' && getOpenNumber() && (
             <>
-              <button type="button" disabled={busy} onClick={() => openSignIn()} className={plain}>{t('accessOtherAccount')}</button>
+              {!notSaved && <button type="button" disabled={busy} onClick={() => openSignIn()} className={plain}>{t('accessOtherAccount')}</button>}
               {authService.hasFormerSession() ? (
                 <button type="button" disabled={busy} onClick={() => void giveUpAccount()} className={plain}>{t('accessGoBack')}</button>
               ) : null}

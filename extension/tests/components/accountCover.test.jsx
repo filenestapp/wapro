@@ -176,6 +176,20 @@ describe('while an account is connected or opened', () => {
   });
 });
 
+describe('when the sign-in could not be saved', () => {
+  it('can only be left', () => {
+    const logout = vi.spyOn(authService, 'logout').mockImplementation(() => {});
+    setCover('NOT_SAVED');
+    setConnection('connecting');
+    render(<AccountCover cover="NOT_SAVED" />);
+    expect(screen.getByRole('heading', { name: 'accessNotSavedTitle' })).toBeInTheDocument();
+    expect(screen.getByText('accessNotSaved: ana@example.com')).toBeInTheDocument();
+    expect(buttons()).toEqual(['billingSignOut']);
+    press('billingSignOut');
+    expect(logout).toHaveBeenCalledOnce();
+  });
+});
+
 describe('the line above the content', () => {
   it.each(['none', 'connecting', 'connected'])('is not there while the account is %s', (connection) => {
     setConnection(connection);
@@ -213,6 +227,6 @@ it('has every text in each language', () => {
   const keys = ['authSeatsFull', 'authSeatDisabled', 'authWhatsAppMismatch', 'authWorkspaceInactive', 'accessRefusedTitle', 'accessStopped',
     'accessStillRefused', 'accessBuySeats', 'accessOtherAccount', 'accessGoBack', 'accessChangedTitle', 'accessChangedElsewhere', 'accessReload',
     'accessWaiting', 'accessAsked', 'accessContinue', 'accountEmailRetry', 'billingSignOut', 'accessConnectingTitle', 'accessConnecting', 'accessSwitchingTitle', 'accessSwitching',
-    'accessStartedEmpty', 'authContentBefore'];
+    'accessStartedEmpty', 'authContentBefore', 'accessNotSavedTitle', 'accessNotSaved', 'startErrorTitle', 'startErrorBody'];
   for (const texts of [en, es, pt, zh]) expect(keys.filter((key) => !texts[key])).toEqual([]);
 });

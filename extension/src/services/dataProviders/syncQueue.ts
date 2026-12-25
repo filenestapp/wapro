@@ -6,6 +6,7 @@ import { personFields } from '../../utils/database/hooks';
 import type { WAProDatabase } from '../../utils/database/schema';
 import { APIError, EMAIL_VERIFICATION_REQUIRED } from '../apiClient';
 import { authService } from '../authService';
+import { onAccountRenamed } from '../account';
 import { changingAccount, currentAccount, isAccount } from '../currentAccount';
 import { isAccountEmailUnverified, isCloudSyncRefusal, planAllowsCloudWrite } from '../billingService';
 import { changeStarts, deletionStarts } from '../sync/deletedHere';
@@ -131,6 +132,9 @@ class SyncQueueManager {
 
   constructor() {
     this.startPeriodicProcessing();
+    onAccountRenamed((from, to) => {
+      for (const item of this.queue) if (item.account === from && item.database === getCurrentDatabase()) item.account = to;
+    });
   }
 
   /** Ask for it when a change is made. The changes are sent in this order, also after a restart. */

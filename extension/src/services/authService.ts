@@ -18,7 +18,7 @@ import {
   type SubscriptionSnapshot,
 } from './billingService';
 import { accountOf } from './account';
-import { claimDatabase, needsAnotherDatabase } from './accountDatabase';
+import { claimDatabase, needsAnotherDatabase, readOwner, waitsForOwner } from './accountDatabase';
 import { reloadDone } from './auth/reloadOnce';
 import { getConnection, getCover, isUndecided, mayWorkLocally, setConnection, setCover } from './access';
 import { bindResult } from './auth/seatRefusal';
@@ -619,7 +619,9 @@ export const authService = {
 
   // Applies a sign-in answer only if the form that asked for it still wants it (the user may have
   // closed the dialog or started another sign-in meanwhile).
-  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): IdentifyUserResponse {
+  async _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): Promise<IdentifyUserResponse> {
+    // Decides whether the panel is covered.
+    await readOwner();
     if (options?.isCurrent && !options.isCurrent()) {
       throw new StaleSignInError();
     }
@@ -683,6 +685,7 @@ export const authService = {
     // It is saved for one number, and another tab may have ended it.
     if (this._savedAs && (this._savedAs.number !== currentUser.id || !this.isStillSaved())) throw new StaleSignInError();
     if (options?.confirmNewSeat) this._seatConfirmedFor = generation;
+    const signedInAs = this._state.userAuth ? accountOf(this._state.userAuth) : undefined;
     let token: string | null = null;
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
@@ -727,7 +730,7 @@ export const authService = {
     }
     const isWanted = () => generation === this._sessionGeneration && (!this._savedAs || this.isStillSaved()) && options?.isCurrent?.() !== false;
     if (!isWanted()) throw new StaleSignInError();
-    const isOpen = await claimDatabase(currentUser.id, accountOf(response.data)).catch((error) => {
+    const isOpen = await claimDatabase(currentUser.id, accountOf(response.data), signedInAs).catch((error) => {
       if (isWanted()) this._onBindFailed(error);
       throw error;
     });
@@ -735,6 +738,8 @@ export const authService = {
     if (!isOpen) setCover('SWITCHING');
     const session = this._applyAuthenticatedSession(response.data, options?.startupManaged, isOpen);
     this._saveConnected();
+    // The next start would not find it, so loading the panel again does not help.
+    if (!isOpen && this._savedAs && (this._savedAs.unsaved || this._savedAs.signInId)) setCover('NOT_SAVED');
     if (isOpen) reloadDone();
     return session;
   },
@@ -971,17 +976,28 @@ export const authService = {
     this._saveSession();
   },
 
+  /** The open database may belong to another account than the one that signs in here or works with the number in another tab. */
+  _followOwner(): void {
+    const number = getOpenNumber();
+    if (this._savedAs && this._state.userAuth) {
+      if (getConnection() !== 'connected') this._coverOther(this._state.userAuth);
+      return;
+    }
+    const stored = number && readSession(number);
+    if (!stored || !needsAnotherDatabase(stored)) return;
+    setCover('SWITCHING');
+    window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
+  },
+
   /** Another tab changed something in the storage. A new sign-in there counts only once it is connected. */
   _onStorageChanged(key: string | null): void {
     const session = this._state.userAuth;
+    const openNumber = getOpenNumber();
+    const isSession = Boolean(openNumber) && (key === null || key === sessionKey(openNumber!));
+    // The other tab may have connected the first account of the database.
+    if (isSession && waitsForOwner()) void readOwner().then(owner => { if (owner) this._followOwner(); });
     if (!this._savedAs || !session) {
-      const number = getOpenNumber();
-      const stored = number && (key === null || key === sessionKey(number)) ? readSession(number) : null;
-      // Signed out here, and the account that works with the number now has another database.
-      if (stored && needsAnotherDatabase(stored)) {
-        setCover('SWITCHING');
-        window.dispatchEvent(new Event(ACCOUNT_REPLACED_EVENT));
-      }
+      if (isSession) this._followOwner();
       return;
     }
     if (this._savedAs.signInId) {
