@@ -39,7 +39,7 @@ Lifecycle Stages Verified:
   3. POST /api/auth/bind-whatsapp    -> Seat #1 bind succeeds; Seat #2 hits 402 SEAT_LIMIT_REACHED
   4. GET  /api/billing/subscription  -> Subscription snapshot + AI quota headers (X-AI-Credits-*)
   5. POST /api/webhooks/stripe       -> Signed Business upgrade + idempotency + Seat #2 unlock
-  6. POST /api/webhooks/stripe       -> Signed cancellation downgrade to Free + 402 UPGRADE_REQUIRED
+  6. POST /api/webhooks/stripe       -> Signed cancellation: Business until the paid period ends, then Free + 402 UPGRADE_REQUIRED
 `);
 }
 
@@ -331,7 +331,7 @@ async function runLiveLifecycle() {
     effectivePlanCode: 'business',
     status: 'active',
     seatLimit: 4,
-    aiCreditsLimit: 10000,
+    aiCreditsLimit: 12000, // 10,000 with 3 seats and 2,000 for the further one
     features: PLANS.business.features,
   });
 
@@ -355,7 +355,27 @@ async function runLiveLifecycle() {
   );
   console.log('[lifecycle] 5/6 Verified signed Stripe Business upgrade, replay idempotency, and Seat #2 unlock');
 
-  // 6. POST /api/webhooks/stripe -> signed cancellation downgrade to Free
+  // 6. POST /api/webhooks/stripe -> signed cancellation: the plan stays until the paid period ends, then Free
+  const periodEnd = Math.floor(Date.now() / 1000) + 10;
+  const shortPeriod = buildSignedStripeWebhook(
+    buildSubscriptionUpdatedEvent({
+      tenantId,
+      planCode: 'business',
+      interval: 'year',
+      quantity: 4,
+      customerId: upgradeEvent.data.object.customer,
+      subscriptionId: upgradeEvent.data.object.id,
+      currentPeriodEnd: periodEnd,
+    }),
+    webhookSecret
+  );
+  const shortPeriodRes = await requestJson(`${apiBaseUrl}/api/webhooks/stripe`, {
+    method: 'POST',
+    headers: shortPeriod.headers,
+    body: shortPeriod.rawBody,
+  });
+  assert.equal(shortPeriodRes.status, 200, `Stripe period webhook failed: ${JSON.stringify(shortPeriodRes.body)}`);
+
   const downgradeEvent = buildSubscriptionDeletedEvent({
     tenantId,
     planCode: 'business',
@@ -371,6 +391,21 @@ async function runLiveLifecycle() {
   });
   assert.equal(webhookDowngradeRes.status, 200, `Stripe downgrade webhook failed: ${JSON.stringify(webhookDowngradeRes.body)}`);
   assert.equal(webhookDowngradeRes.body?.received, true);
+
+  const canceledSubRes = await requestJson(`${apiBaseUrl}/api/billing/subscription`, {
+    headers: { Authorization: `Bearer ${activeToken}` },
+  });
+  assert.equal(canceledSubRes.status, 200);
+  assertSubscriptionSnapshot(assertSuccessEnvelope(canceledSubRes.body, 'Canceled SubscriptionSnapshot'), {
+    planCode: 'business',
+    effectivePlanCode: 'business',
+    status: 'canceled',
+    seatLimit: 4,
+    aiCreditsLimit: 12000,
+    features: PLANS.business.features,
+  });
+
+  await new Promise((resolve) => setTimeout(resolve, (periodEnd + 1) * 1000 - Date.now()));
 
   const freeSubRes = await requestJson(`${apiBaseUrl}/api/billing/subscription`, {
     headers: { Authorization: `Bearer ${activeToken}` },
@@ -409,7 +444,7 @@ async function runLiveLifecycle() {
     assert.equal(hit429, true, 'Expected 429 AI_QUOTA_EXCEEDED after exhausting Free AI credits');
   }
 
-  console.log('[lifecycle] 6/6 Verified signed Stripe cancellation downgrade to Free & 402 UPGRADE_REQUIRED');
+  console.log('[lifecycle] 6/6 Verified signed Stripe cancellation: Business until the paid period ends, then Free & 402 UPGRADE_REQUIRED');
 }
 
 const args = new Set(process.argv.slice(2));

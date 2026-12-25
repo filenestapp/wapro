@@ -98,7 +98,7 @@ describe('Stripe subscription webhook event builders', () => {
     assert.equal(bizEvent.data.object.items.data[0].price.recurring.interval, 'year');
   });
 
-  it('builds customer.subscription.deleted with canceled status and past period end for immediate Free downgrade', () => {
+  it('builds customer.subscription.deleted with canceled status and past period end', () => {
     const before = Math.floor(Date.now() / 1000);
     const delEvent = buildSubscriptionDeletedEvent({
       tenantId: 7,
