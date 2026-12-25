@@ -6,14 +6,16 @@ const isLocalFile = (value: unknown) => typeof value === 'string' && value.start
  * What the cloud gets of a campaign. A file that was not uploaded stays on this device: its content would take storage
  * that nobody counts.
  */
-export function withoutLocalFiles<T extends { messageMedia?: CampaignMedia[] }>(campaign: T): T {
-  if (!Array.isArray(campaign?.messageMedia)) return campaign;
+export function withoutLocalFiles<T extends { messageMedia?: CampaignMedia[] }>(stored: T): T {
+  // Which panel of this device sends it does not matter elsewhere.
+  const { runId: _runId, ...campaign } = stored as T & { runId?: string };
+  if (!Array.isArray(campaign.messageMedia)) return campaign as unknown as T;
   return {
     ...campaign,
     messageMedia: campaign.messageMedia.map(media => (media && typeof media === 'object'
       ? Object.fromEntries(Object.entries(media).filter(([, value]) => !isLocalFile(value)))
       : media)),
-  } as T;
+  } as unknown as T;
 }
 
 /** The media of a campaign from the cloud, with the files that only this device has. */

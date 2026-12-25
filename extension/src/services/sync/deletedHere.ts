@@ -66,6 +66,13 @@ export async function changeWaits(entityType: string, id: string): Promise<boole
     || (await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(account, entityType)).count()) > 0;
 }
 
+/** Whether the cloud has refused a change of the record that was made on this device. */
+export async function changeIsRefused(entityType: string, id: string): Promise<boolean> {
+  const account = currentAccount();
+  return (await getCurrentDatabase().syncQueue.where('entityId').equals(id)
+    .filter(item => !!item.refused && item.account === account && recordType(item.entityType) === recordType(entityType)).count()) > 0;
+}
+
 /** The fields that other changes of a contact in the queue send later. */
 export async function waitingFields(id: string, sent?: object): Promise<string[]> {
   const items = (await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(currentAccount(), 'contact')).toArray())

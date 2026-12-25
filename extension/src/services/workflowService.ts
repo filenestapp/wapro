@@ -1,5 +1,5 @@
 import type { ApiResponse, DbAction, WorkflowContext } from '../../src/types/whatsapp';
-import type { CampaignContactRecord, DbCampaignContactResult } from '../types/whatsapp/database';
+import type { CampaignContactRecord, DbCampaign, DbCampaignContactResult } from '../types/whatsapp/database';
 import { buildActionInput } from './integrationInput';
 import { integrationErrorText, integrationService } from './integrationService';
 import { dbUtils } from '../utils/database';
@@ -8,8 +8,9 @@ import { t } from '../utils/translation';
 import { hybridDataProvider } from './dataProvider';
 import { contactService } from './contactService';
 import whatsappService from './whatsapp';
-import { campaignService } from './campaignService';
 import { messageService } from './messageService';
+import { CampaignRun } from './campaignRun';
+import { isOffline } from './campaignResults';
 import { createSendCampaignMessage } from './sendCampaignMessage';
 import { captureWorkflowSession, type DispatchSession } from './bulkDispatchSession';
 import { localClaimRecovery } from './scheduledCampaignManager';
@@ -235,7 +236,10 @@ class WorkflowService {
 
     for (const node of nodes) {
       session.assertCurrent();
-      const nodeContext = createWorkflowNodeContext(context, node, lastResult, previousNode);
+      const nodeContext = {
+        ...createWorkflowNodeContext(context, node, lastResult, previousNode),
+        hasRunStep: context.hasRunStep || previousNode !== null,
+      };
       lastResult = await this.executeWorkflowNode(node, nodeContext, nextVisited, session);
       session.assertCurrent();
       if (lastResult.code !== 0) {
@@ -460,6 +464,12 @@ class WorkflowService {
       };
     }
 
+    // The user sees it and can start the Flow again. In any other case the campaign is created and
+    // paused, so that its messages are not lost and the steps before it are not repeated.
+    if (isOffline() && !context.automatic && !context.hasRunStep) {
+      return { data: null, message: t('flowOffline'), code: -1 };
+    }
+
     // Initialize contactResults for all contacts
     const contactResults: Record<string, CampaignContactRecord[]> = {};
     filteredContacts.forEach(contact => {
@@ -496,19 +506,21 @@ class WorkflowService {
     session.assertCurrent();
     const recover = localClaimRecovery();
     let campaignId: string | undefined;
+    let run: CampaignRun | undefined;
     try {
-      const campaign = await campaignService.create({
+      const created = await CampaignRun.create({
         name: campaignName,
         messageId: actionConfig.messageTemplateId || null,
         contactIds: filteredContacts.map(c => c.id),
-        status: 'running',
         messageContent: messageContent || undefined,
         messageMedia: messageMedia,
         messageType: parsedMessage.type as 'text' | 'list' | 'event' | 'media' | null,
         listConfig: parsedMessage.type === 'list' ? actionConfig.listConfig : null,
         messageDelay: 3,
         contactResults: contactResults as unknown as DbCampaignContactResult
-      });
+      }, session);
+      run = created.run;
+      const { campaign } = created;
       campaignId = campaign.id;
 
       debugLogger.log('WorkflowService: Campaign created', {
@@ -521,9 +533,14 @@ class WorkflowService {
       session.assertCurrent();
 
       // Step 4: Execute campaign (SendCampaignMessage will handle placeholder replacement)
-      await this.executeCampaignWithProgress(campaign, session);
+      const { status } = await this.executeCampaignWithProgress(campaign, session, run);
 
-      debugLogger.log('WorkflowService: Campaign execution started', { campaignId: campaign.id });
+      debugLogger.log('WorkflowService: Campaign execution ended', { campaignId: campaign.id, status });
+
+      // The next steps may only follow messages that were sent. Single recipients that failed do not stop them.
+      if (status !== 'completed') {
+        return { data: { campaignId: campaign.id }, message: t(status === 'paused' ? 'flowMessagePaused' : 'flowMessageNotSent'), code: -1 };
+      }
 
       return {
         data: {
@@ -537,6 +554,7 @@ class WorkflowService {
         code: 0
       };
     } finally {
+      run?.end();
       if (recover && campaignId && !session.current()) {
         await recover(campaignId);
       }
@@ -703,7 +721,7 @@ class WorkflowService {
   /**
    * Execute a campaign with progress tracking
    */
-  private async executeCampaignWithProgress(campaign: any, session: DispatchSession): Promise<void> {
+  private async executeCampaignWithProgress(campaign: any, session: DispatchSession, run: CampaignRun): Promise<DbCampaign> {
     const sender = createSendCampaignMessage(
       campaign,
       campaign.messageDelay || 3,
@@ -717,10 +735,11 @@ class WorkflowService {
           errorCount: status.errorCount
         });
       },
-      session
+      session,
+      run
     );
 
-    await sender.process();
+    return sender.process();
   }
 
   async getAllActions(): Promise<DbAction[]> {

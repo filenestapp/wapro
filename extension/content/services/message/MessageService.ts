@@ -621,6 +621,7 @@ export class MessageService extends Singleton<MessageService> {
         chatId,
         contextMessages,
         aiAgent: 1,
+        automatic: true,
       };
 
       const result = await iframeWorkflowService.executeWorkflowViaIframe(workflowId, workflowContext);

@@ -862,6 +862,8 @@
   "error.roleInUse": "Administrators still have this role. Give them another role first.",
   "error.timeout": "The server did not answer in time. Please try again.",
   "campaigns.reason.guestLimit": "The limit for sending without an account was reached.",
+  "campaigns.reason.noAnswer": "Paused automatically: WhatsApp did not answer several messages in a row.",
+  "campaigns.reason.offline": "Paused automatically: the device had no internet connection.",
   "campaigns.reason.csv": "The recipients imported from a file are not on this device, so sending cannot go on.",
   "campaigns.reason.failureRate": "Paused automatically: {percent}% of the first {count} messages could not be sent.",
   "billing.error.changeScheduled": "A change of your plan already waits for the end of this period. Remove it under “Payment and invoices” first.",

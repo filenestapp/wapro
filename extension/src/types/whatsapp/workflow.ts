@@ -15,4 +15,8 @@ export interface WorkflowContext {
   workflowGraph?:any;
   /** When true, CONFIRM nodes are auto-accepted instead of opening a confirmation UI. */
   autoConfirm?: boolean;
+  /** Started by a schedule, a to-do, auto reply or the AI assistant, so nobody sees at once that it failed. */
+  automatic?: boolean;
+  /** A step before this one has been carried out, also one of the Flow that links to this one. */
+  hasRunStep?: boolean;
 }

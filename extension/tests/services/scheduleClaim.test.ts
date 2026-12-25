@@ -352,7 +352,7 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       expect(new Date(storedAfterSwitch.schedule.nextRunAt).getTime()).toBeGreaterThan(Date.now());
       expect(storedAfterSwitch.schedule.runCount).toBe(1);
       expect(storedAfterSwitch.schedule.failureCount).toBe(1);
-      expect(storedAfterSwitch.schedule.lastError).toBe('Workflow run did not complete');
+      expect(storedAfterSwitch.schedule.lastError).toBe('The Flow did not finish.');
 
       // Checking again sends nothing for that already-claimed due slot.
       await workflowSchedulerService.checkAndExecuteWorkflows();
@@ -498,7 +498,7 @@ describe('Schedule & to-do local claim before execution (#235)', () => {
       const afterReload = JSON.parse(String((await getDatabaseForUser(wsA).actions.get('flow-reload'))?.action));
       expect(new Date(afterReload.schedule.nextRunAt).getTime()).toBeGreaterThan(Date.now());
       expect(afterReload.schedule.failureCount).toBe(1);
-      expect(afterReload.schedule.lastError).toBe('Workflow run did not complete');
+      expect(afterReload.schedule.lastError).toBe('The Flow did not finish.');
 
       await workflowSchedulerService.checkAndExecuteWorkflows();
       expect(sentTo).toEqual(['111@c.us']);

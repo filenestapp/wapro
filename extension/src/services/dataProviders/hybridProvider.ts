@@ -1,4 +1,4 @@
-import type { DataProvider } from './types';
+import type { CampaignChange, CampaignChangeOptions, CampaignUpdatePayload, DataProvider } from './types';
 import { debugLogger } from '../../utils/debug';
 import { localDataProvider } from './localProvider';
 import { remoteDataProvider } from './remoteProvider';
@@ -600,6 +600,23 @@ export class HybridDataProvider implements DataProvider {
 
       await this.syncToRemote(
         () => remoteDataProvider.campaigns.update(id, payload),
+        'update',
+        'campaign',
+        id,
+        { id, payload }
+      );
+
+      return result;
+    },
+
+    change: async (id: string, change: CampaignChange, options: CampaignChangeOptions = {}) => {
+      let patch: ReturnType<CampaignChange>;
+      const result = await localDataProvider.campaigns.change(id, campaign => (patch = change(campaign)), options);
+      if (!patch || options.localOnly) return result;
+
+      const { runId: _runId, updatedAt: _updatedAt, ...payload } = patch;
+      await this.syncToRemote(
+        () => remoteDataProvider.campaigns.update(id, payload as CampaignUpdatePayload),
         'update',
         'campaign',
         id,

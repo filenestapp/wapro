@@ -1,6 +1,8 @@
+import { isOffline } from './campaignResults';
 import { DbCampaign } from "../types/whatsapp";
 import { debugLogger } from '../utils/debug';
 import { campaignService } from "./campaignService";
+import { CampaignRun } from './campaignRun';
 import { createSendCampaignMessage } from "./sendCampaignMessage";
 import { removeIfDeletedInCloud } from "./deletedCampaign";
 import { authService } from "./authService";
@@ -99,6 +101,8 @@ class ScheduledCampaignManager {
     }
 
     private async processClaimedCampaign(id: string) {
+            // It waits for the connection.
+            if (isOffline()) return;
             const session = captureBulkSession();
             // Re-read: another panel or an earlier pass may have started or changed it.
             const campaign = await campaignService.get(id).catch(() => null);
@@ -108,6 +112,7 @@ class ScheduledCampaignManager {
             // The device that has the files sends it.
             if (lacksFiles(campaign)) return;
             let recover: ReturnType<typeof localClaimRecovery>;
+            let run: CampaignRun | undefined;
             try {
                 if (cannotResumeCsv(campaign)) {
                     await campaignService.update(id, { status: 'paused', pausedAt: new Date(), failureReason: CSV_RECOVERY_BLOCKED });
@@ -152,22 +157,21 @@ class ScheduledCampaignManager {
 
                 const resumedAt = new Date();
                 recover = localClaimRecovery(id, resumedAt);
-                const claimed = await campaignService.update(campaign.id!, {
-                    status: 'running', resumedAt,
-                    ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
-                });
-
-                if (!session.current() || !claimed || claimed.status !== 'running' ||
-                    !claimed.resumedAt || new Date(claimed.resumedAt).getTime() !== resumedAt.getTime()) return;
+                run = new CampaignRun(id, session);
+                const claimed = await run.claim(row => row.status === 'scheduled' ? {
+                    resumedAt, ...(admission.charged ? { guestChargedOn: admission.chargedOn } : {}),
+                } : null);
+                if (!session.current() || !claimed) return;
                 // Send messages using SendCampaignMessage service
                 const sender = createSendCampaignMessage(
-                    campaign,
+                    claimed,
                     campaign.messageDelay || 30000,
                     (status: any) => {
                         // Update progress using the service's callback
                         debugLogger.log(`Campaign ${campaign.name} progress:`, status);
                     },
-                    session
+                    session,
+                    run
                 );
 
                 // Process all messages using the service
@@ -181,6 +185,7 @@ class ScheduledCampaignManager {
                     failureReason: error.message || JSON.stringify(error)
                 });
             } finally {
+                run?.end();
                 if (recover && !session.current()) await recover();
             }
     }

@@ -3,7 +3,7 @@ import { createDatabase, type WAProDatabase } from '../../../src/utils/database/
 import ScheduledCampaignManager from '../../../src/services/scheduledCampaignManager'
 
 const fixture = vi.hoisted(() => ({
-  generation: 0, current: null as WAProDatabase | null, send: vi.fn(), update: vi.fn(),
+  generation: 0, current: null as WAProDatabase | null, send: vi.fn(), change: vi.fn(),
 }))
 vi.mock('../../../src/services/dataProvider', () => {
   const localDataProvider = {}
@@ -21,7 +21,7 @@ vi.mock('../../../src/services/sendCampaignMessage', () => ({
 vi.mock('../../../src/services/deletedCampaign', () => ({ removeIfDeletedInCloud: async () => false }))
 vi.mock('../../../src/services/campaignService', () => ({ campaignService: {
   get: (id: string) => fixture.current!.campaigns.get(id),
-  update: fixture.update,
+  change: fixture.change,
 } }))
 
 let original: WAProDatabase
@@ -33,7 +33,7 @@ beforeEach(async () => {
   fixture.current = original
   await original.campaigns.add(campaign)
   await other.campaigns.add({ ...campaign, status: 'running' })
-  fixture.update.mockReset()
+  fixture.change.mockReset()
   fixture.send.mockReset()
 })
 afterEach(async () => {
@@ -42,8 +42,8 @@ afterEach(async () => {
 })
 
 it.each(['running', 'cancelled', 'reclaimed'])('recovers only its own stale scheduled claim (%s)', async state => {
-  fixture.update.mockImplementationOnce(async (id, changes) => {
-    const running = { ...campaign, ...changes }
+  fixture.change.mockImplementationOnce(async (id, change) => {
+    const running = { ...campaign, ...change(campaign) }
     await original.campaigns.put(running)
     fixture.generation++
     fixture.current = other
@@ -53,7 +53,7 @@ it.each(['running', 'cancelled', 'reclaimed'])('recovers only its own stale sche
   })
   await new ScheduledCampaignManager().processDueScheduledCampaigns([campaign])
   expect(fixture.send).not.toHaveBeenCalled()
-  expect(fixture.update).toHaveBeenCalledTimes(1)
+  expect(fixture.change).toHaveBeenCalledTimes(1)
   expect((await other.campaigns.get('shared'))?.status).toBe('running')
   expect((await original.campaigns.get('shared'))?.status).toBe(
     state === 'reclaimed' ? 'running' : state === 'cancelled' ? 'cancelled' : 'paused')

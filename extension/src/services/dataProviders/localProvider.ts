@@ -1,5 +1,6 @@
 import { withStoredFiles } from '../campaignMedia';
-import { db, dbUtils } from '../../utils/database';
+import { db, dbUtils, getCurrentDatabase } from '../../utils/database';
+import type { LocalChange } from '../../utils/database/hooks';
 import { normalizeTodoForUpdate } from '../../utils/database/normalizers';
 import { debugLogger } from '../../utils/debug';
 import type { DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbSetting, DbTimeBasedReply, DbAction, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
@@ -18,6 +19,8 @@ import type {
   TodoUpdatePayload,
   CampaignDataProvider,
   CampaignCreatePayload,
+  CampaignChange,
+  CampaignChangeOptions,
   CampaignUpdatePayload,
   SettingsDataProvider,
   SettingCreatePayload,
@@ -270,6 +273,7 @@ class LocalCampaignProvider implements CampaignDataProvider {
       contactResults: payload.contactResults ?? [],
       version: payload.version ?? 1,
       ...(payload.guestChargedOn ? { guestChargedOn: payload.guestChargedOn } : {}),
+      ...(payload.runId ? { runId: payload.runId } : {}),
     });
     const stored = await db.campaigns.get(id);
     if (!stored) {
@@ -309,6 +313,18 @@ class LocalCampaignProvider implements CampaignDataProvider {
     await dbUtils.updateCampaign(id, updates);
     const stored = await db.campaigns.get(id);
     return stored ?? null;
+  }
+
+  async change(id: string, change: CampaignChange, { database = getCurrentDatabase(), localOnly = false }: CampaignChangeOptions = {}): Promise<DbCampaign | null> {
+    return database.transaction('rw', database.campaigns, async transaction => {
+      const campaign = await database.campaigns.get(id);
+      const patch = campaign && change(campaign);
+      if (patch) {
+        (transaction as LocalChange).localOnly = localOnly;
+        await database.campaigns.update(id, patch);
+      }
+      return (await database.campaigns.get(id)) ?? null;
+    });
   }
 
   async delete(id: string): Promise<void> {

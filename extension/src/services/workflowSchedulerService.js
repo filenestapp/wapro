@@ -1,4 +1,5 @@
 import { debugLogger } from '../utils/debug';
+import { t } from '../utils/translation';
 import { workflowService } from './workflowService';
 import { hybridDataProvider } from './dataProviders/hybridProvider';
 import { captureWorkflowSession } from './bulkDispatchSession';
@@ -9,8 +10,6 @@ import {
   isClaimContextActive,
   isCurrentDatabase,
 } from './scheduleClaim';
-
-const WORKFLOW_INTERRUPTED_ERROR = 'Workflow run did not complete';
 
 // Scheduled Flows currently executing in this panel, keyed by workspace DB + workflow ID,
 // so a slow run or overlapping check never starts the same Flow a second time.
@@ -227,7 +226,7 @@ class WorkflowSchedulerService {
         schedule.lastRunAt = now;
         schedule.runCount = (schedule.runCount || 0) + 1;
         schedule.failureCount = (schedule.failureCount || 0) + 1;
-        schedule.lastError = refusedError || WORKFLOW_INTERRUPTED_ERROR;
+        schedule.lastError = refusedError || t('flowNotFinished');
         if (refusedError) {
           delete schedule.lastClaimId;
         } else {
@@ -313,7 +312,7 @@ class WorkflowSchedulerService {
           schedule.failureCount = 0;
           schedule.lastError = null;
         } else {
-          schedule.lastError = error || WORKFLOW_INTERRUPTED_ERROR;
+          schedule.lastError = error || t('flowNotFinished');
         }
         delete schedule.lastClaimId;
 
@@ -387,7 +386,7 @@ class WorkflowSchedulerService {
       // Decide Flow plan access before claiming so an unknown plan never consumes the due time.
       let refusedError = null;
       if (!current.isDefault) {
-        const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, WORKFLOW_INTERRUPTED_ERROR);
+        const planCheck = await checkFlowPlanBeforeClaim(session, originalDb, t('flowNotFinished'));
         if (planCheck.status === 'context-changed') {
           this.clearCache();
           return false;
@@ -412,7 +411,7 @@ class WorkflowSchedulerService {
 
       if (!isClaimContextActive(session, originalDb)) {
         if (!refusedError) {
-          await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, false, WORKFLOW_INTERRUPTED_ERROR, session);
+          await this.finalizeWorkflowRun(originalDb, workflow.id, claim.claimId, false, t('flowNotFinished'), session);
         }
         this.clearCache();
         return false;
@@ -437,6 +436,7 @@ class WorkflowSchedulerService {
         const context = {
           chatId: 'scheduled',
           scheduledExecution: true,
+          automatic: true,
           timestamp: Date.now(),
           workflowName: workflow.name,
           workflowId: workflow.id
@@ -446,7 +446,7 @@ class WorkflowSchedulerService {
         // as a non-zero code rather than throwing, so only code 0 counts as a successful run.
         const result = await workflowService.executeWorkflow(workflow.id, context);
         if (result?.code !== 0) {
-          throw new Error(result?.message || WORKFLOW_INTERRUPTED_ERROR);
+          throw new Error(result?.message || t('flowNotFinished'));
         }
         executionSuccess = true;
 

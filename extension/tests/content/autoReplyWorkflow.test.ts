@@ -43,6 +43,7 @@ it('runs the flow of the menu entry the customer picked', async () => {
   );
 
   expect(executeWorkflow.mock.calls[0][0]).toBe('flow-1');
+  expect(executeWorkflow.mock.calls[0][1]).toMatchObject({ automatic: true });
   expect(sendAutoReply).toHaveBeenCalledWith('111@c.us', expect.stringContaining('Hello'));
 });
 

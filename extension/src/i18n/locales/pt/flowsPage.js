@@ -33,6 +33,7 @@ export default {
   fpMoveDown: "Descer",
   fpThenRuns: "Depois oferece \"{name}\"",
   fpNextRun: "Próxima {time}",
+  fpLastRunError: "A última execução não foi concluída: {reason}",
   fpWhenSchedule: "A cada {interval}",
   fpNoInterval: "(sem intervalo)",
   fpWhen_manual: "Quando você clica nele num chat",

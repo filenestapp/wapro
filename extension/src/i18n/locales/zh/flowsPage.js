@@ -33,6 +33,7 @@ export default {
   fpMoveDown: "往后排",
   fpThenRuns: "接着可运行「{name}」",
   fpNextRun: "下次 {time}",
+  fpLastRunError: "上次没有完成：{reason}",
   fpWhenSchedule: "每隔 {interval}",
   fpNoInterval: "（还没设间隔）",
   fpWhen_manual: "在聊天里点它时",

@@ -1,6 +1,8 @@
 // The codes that the extension stores for the reasons it knows.
 const codes: Record<string, string> = {
   GUEST_BULK_LIMIT: 'campaigns.reason.guestLimit',
+  WHATSAPP_NOT_ANSWERING: 'campaigns.reason.noAnswer',
+  DEVICE_OFFLINE: 'campaigns.reason.offline',
   CSV_RECOVERY_BLOCKED: 'campaigns.reason.csv',
 };
 

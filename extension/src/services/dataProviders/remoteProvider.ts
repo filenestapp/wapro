@@ -25,6 +25,7 @@ import type {
   TodoUpdatePayload,
   CampaignDataProvider,
   CampaignCreatePayload,
+  CampaignChange,
   CampaignUpdatePayload,
   ActionDataProvider,
   ActionCreatePayload,
@@ -73,7 +74,7 @@ const cloud = {
 };
 
 /** For a request that somebody waits for: it fails when the answer is not there in time, whatever holds it up. */
-async function answerInTime<T>(ask: (signal: AbortSignal) => Promise<T>, ms = 15_000): Promise<T> {
+export async function answerInTime<T>(ask: (signal: AbortSignal) => Promise<T>, ms = 15_000): Promise<T> {
   const controller = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
@@ -911,6 +912,17 @@ class RemoteCampaignProvider implements CampaignDataProvider {
 
     const dto = response.data!;
     return toDbCampaign(dto);
+  }
+
+  async change(id: string, change: CampaignChange): Promise<DbCampaign | null> {
+    const campaign = await this.get(id);
+    const patch = campaign && change(campaign);
+    return patch ? this.update(id, patch as CampaignUpdatePayload) : campaign;
+  }
+
+  /** Like `get`, but does not wait long for the answer. */
+  getInTime(id: string): Promise<DbCampaign | null> {
+    return answerInTime(signal => this.get(id, signal));
   }
 
   /** Whether it was deleted in the cloud. The cloud also answers 404 for a campaign that it never had. */

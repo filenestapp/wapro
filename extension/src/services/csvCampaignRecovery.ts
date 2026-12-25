@@ -1,4 +1,5 @@
 import type { CampaignContactRecord, DbCampaign } from '../types/whatsapp';
+import { isConfirmedBy } from './campaignResults';
 
 export const CSV_RECOVERY_BLOCKED = 'CSV_RECOVERY_BLOCKED';
 
@@ -78,7 +79,7 @@ export function reconcileCsvDownload(existing: DbCampaign, patch: Partial<DbCamp
     if ((next.csvMessageType && next.csvMessageType !== previous.csvMessageType) ||
         (next.messageContent !== undefined && next.messageContent !== previous.messageContent) ||
         (next.placeholders && !samePlaceholders(next.placeholders, previous.placeholders))) return blocked;
-    if (previous.status !== 'pending') {
+    if (previous.status !== 'pending' && !isConfirmedBy(previous, next)) {
       merged.push(previous);
     } else {
       merged.push({ ...previous, status: next.status, error: next.error, sentAt: next.sentAt });

@@ -9,6 +9,7 @@ import Modal from '../../components/ui/Modal';
 import Pagination from '../../components/ui/Pagination';
 import CampaignCard from './components/CampaignCard';
 import { convertArrayToMapFormat, convertContactIdFromKey } from '../../utils/common';
+import { isUnconfirmed } from '../../services/campaignResults';
 import { campaignService } from '../../services/campaignService';
 
 const PAGE_SIZE = 10;
@@ -40,10 +41,12 @@ const contactResultsMap = (campaign) => {
 };
 
 const hasFailures = (campaign) => {
+  // The message that is being sent now has no answer yet. Earlier ones are in the count.
+  const isFailure = (result) => result?.status === 'failed' && !(campaign.status === 'running' && isUnconfirmed(result));
   if (campaign.status === 'failed' || campaign.failedCount > 0) return true;
   if (!campaign.contactResults) return false;
   return Object.values(contactResultsMap(campaign)).some((results) =>
-    Array.isArray(results) ? results.some((result) => result.status === 'failed') : results?.status === 'failed');
+    Array.isArray(results) ? results.some(isFailure) : isFailure(results));
 };
 
 // Paused first, then scheduled, then everything else; newest first within each.
@@ -140,11 +143,12 @@ const StatsHistoryPage = () => {
   };
 
   const cancelScheduled = async (campaignId) => {
+    const isRunning = campaigns?.some(({ id, status }) => id === campaignId && status === 'running');
     try {
       await campaignService.update(campaignId, { status: 'cancelled' });
       await loadCampaigns();
       await loadCampaignStats();
-      showAlert({ title: t('campaignCancelled'), message: t('hsCancelledBody'), type: 'success' });
+      showAlert({ title: t('campaignCancelled'), message: t(isRunning ? 'cancelRunningCampaignHint' : 'hsCancelledBody'), type: 'success' });
     } catch (err) {
       debugLogger.error('Failed to cancel campaign:', err);
       showAlert({ title: t('error'), message: t('failedToCancelCampaign'), type: 'error' });

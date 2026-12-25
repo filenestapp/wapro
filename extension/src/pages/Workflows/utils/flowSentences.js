@@ -81,6 +81,8 @@ export const flowSentence = (workflow, t, helpers = {}) => {
     when: describeWhen(trigger, action.schedule, t),
     then: describeAction(workflow, action, t, helpers),
     nextWorkflowId: action.nextWorkflowId || '',
+    // During a run it only says that the run has not ended yet.
+    lastError: (trigger === 'schedule' && !action.schedule.lastClaimId && action.schedule.lastError) || '',
     nextRunAt: trigger === 'schedule' && action.schedule?.nextRunAt ? new Date(action.schedule.nextRunAt) : null,
   };
 };
