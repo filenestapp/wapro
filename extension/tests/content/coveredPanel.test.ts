@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EventListener } from '../../content/listener/EventListener';
 import { ApiProxyService } from '../../content/services/ApiProxyService';
 import { AutoReplyService } from '../../content/services/AutoReplyService';
+import { ChatCompanionUI } from '../../content/services/chatCompanion/ChatCompanionUI';
 import { ChatStripUI } from '../../content/services/ui/ChatStripUI';
 import { MainUI } from '../../content/services/ui/MainUI';
 import { MessageService } from '../../content/services/message/MessageService';
@@ -153,10 +154,12 @@ describe('what the panel says about it', () => {
     let saved!: () => void;
     vi.spyOn(PermissionService.getInstance(), 'save').mockImplementation(() => new Promise<void>((resolve) => { saved = resolve; }));
     const unmount = vi.spyOn(ChatStripUI.getInstance(), 'unmount').mockImplementation(() => {});
+    const covered = vi.spyOn(ChatCompanionUI.getInstance(), 'onPanelCovered');
     conversations().set(chatId, { state: 'menu' });
     const done = emit({ covered: true, permissions: {}, autoReplyEnabled: false });
     expect(conversations().size).toBe(0);
     expect(unmount).toHaveBeenCalledOnce();
+    expect(covered).toHaveBeenCalledOnce();
     saved();
     await done;
     expect(host.updateAutoReplyFromIframe).toHaveBeenLastCalledWith(false);
@@ -181,5 +184,72 @@ describe('what the panel says about it', () => {
     await emit({ covered: true });
     await emit({ btnConfig: {} });
     expect(wa.getActiveChatId).not.toHaveBeenCalled();
+  });
+
+  it('starts the companion again after the panel was covered', async () => {
+    vi.spyOn(ChatStripUI.getInstance(), 'unmount').mockImplementation(() => {});
+    vi.spyOn(ChatCompanionUI.getInstance() as ChatCompanionUI, 'isOpen').mockReturnValue(true);
+    const main = MainUI.getInstance() as MainUI;
+    main.setAppReady(true);
+    let count = 0;
+    const sent: any[] = [];
+    vi.spyOn(main, 'sendToIframe').mockImplementation((message: any) => {
+      sent.push({ ...message, requestId: `companion-${count += 1}` });
+      return sent.at(-1);
+    });
+    const opened = () => sent.filter(({ type }) => type === 'COMPANION_OPEN');
+    const answer = (request: any, name: string) => handler(new MessageEvent('message', { data: {
+      type: 'COMPANION_DATA', requestId: request.requestId,
+      payload: { success: true, contactId: chatId, name, phone: '', tags: [], notes: `note of ${name}`, knownTags: [], session: name },
+    } }));
+    vi.spyOn(PermissionService.getInstance(), 'hasOperation').mockReturnValue(true);
+    vi.spyOn(PermissionService.getInstance(), 'save').mockResolvedValue(undefined);
+    const page = () => document.querySelector('.wa-pro-companion')!;
+
+    await emit({ covered: false });
+    await emit({ chatId, name: 'Person' }, 'ACTIVE_CHAT_CHANGED');
+    await answer(opened()[0], 'Before');
+    const box = page().querySelector('textarea')!;
+    box.value = 'not saved yet';
+    box.dispatchEvent(new Event('input', { bubbles: true }));
+    await emit({}); // asks again, and the answer is still on its way
+    const late = opened().at(-1);
+
+    await emit({ covered: true, permissions: {} });
+    expect(page().querySelector('textarea')).toBeNull();
+    const before = opened().length;
+    await emit({ permissions: {} });
+    expect(opened()).toHaveLength(before);
+    await answer(late, 'Before');
+    expect(page().textContent).not.toContain('Before');
+
+    await emit({ covered: false, permissions: {} });
+    expect(opened()).toHaveLength(before + 1);
+    await answer(late, 'Before');
+    expect(page().textContent).not.toContain('Before');
+    await answer(opened().at(-1), 'After');
+    expect(page().querySelector('textarea')!.value).toBe('note of After');
+    expect(sent.filter(({ type }) => type === 'COMPANION_SAVE')).toEqual([]);
+    ChatCompanionUI.getInstance().hide();
+  });
+
+  it('tells the companion and the strip about the open chat', async () => {
+    document.body.innerHTML = '<div id="main"><header></header></div>';
+    const companion = ChatCompanionUI.getInstance() as ChatCompanionUI;
+    const show = vi.spyOn(companion, 'show').mockImplementation(() => {});
+    const setName = vi.spyOn(companion, 'setName').mockImplementation(() => {});
+    (wa as any).getOpenChatName = vi.fn(async () => 'Person');
+    const saved = vi.spyOn(companion, 'saved').mockImplementation(() => {});
+    await emit({ covered: false, btnConfig: {} });
+    await handler(new MessageEvent('message', { data: { type: 'CONTACT_DATA_RESPONSE', requestId: 'initial', payload: { chatId } } }));
+    expect(show).toHaveBeenLastCalledWith(chatId);
+    await vi.waitFor(() => expect(setName).toHaveBeenCalledWith(chatId, 'Person'));
+    (ChatStripUI.getInstance() as ChatStripUI).mount(chatId, undefined);
+    expect(document.querySelector('.wa-pro-strip')).not.toBeNull();
+    await emit({ chatId: 'news@newsletter', name: 'News' }, 'ACTIVE_CHAT_CHANGED');
+    expect(document.querySelector('.wa-pro-strip')).toBeNull();
+    expect(show).toHaveBeenLastCalledWith('news@newsletter', 'News');
+    await emit({ success: true }, 'COMPANION_SAVED');
+    expect(saved).toHaveBeenCalledOnce();
   });
 });

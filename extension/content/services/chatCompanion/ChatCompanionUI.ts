@@ -1,0 +1,674 @@
+import type { CompanionAnswer, CompanionChange, CompanionData, CompanionDraft, CompanionRefusal } from '../../../src/types/chatCompanion';
+import type { PostMessage } from '../../../src/types/whatsapp';
+import { Singleton } from '../../utils/Singleton';
+import { toast } from '../../utils/toastUtils';
+import { postMessageToWindow } from '../../utils/utils';
+import { createWAProMark, ensureWAProUI } from '../../utils/waProUI';
+import { PermissionService } from '../PermissionService';
+import { t } from '../i18nService';
+import { isPanelCovered } from '../panelCover';
+import { MainUI } from '../ui/MainUI';
+import { COMPANION_CSS } from './companionCss';
+import { CompanionLayout, currentMode, prefersOpen, savePreference, type CompanionMode } from './companionLayout';
+import { NoteKeeper, type NoteState } from './noteKeeper';
+import { TagEditor } from './TagEditor';
+
+const STYLE_ID = 'wa-pro-companion-styles';
+const CHECK_MS = 1000;
+const LOAD_WAIT_MS = 10_000;
+const SAVE_WAIT_MS = 15_000;
+/** The panel's answer while it is covered. */
+const NOT_CONFIRMED = 'NUMBER_NOT_CONFIRMED';
+/** Why the panel is covered, see `CoverReason` there. */
+const COVER_TITLES: Record<string, string> = {
+  SEAT_LIMIT_REACHED: 'companionSeatsFull',
+  SEAT_DISABLED: 'companionSeatDisabled',
+  WHATSAPP_MISMATCH: 'companionOtherNumber',
+  WORKSPACE_INACTIVE: 'companionWorkspaceInactive',
+};
+const COLLAPSE_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/><path d="m8 9 3 3-3 3"/></svg>';
+
+/** empty: it is collapsed or not allowed, so nothing of the customer is in the page. */
+type View = 'empty' | 'loading' | 'ready' | 'failed' | 'refused';
+
+interface Waiting {
+  resolve: () => void;
+  reject: (error: SaveError) => void;
+  session?: string;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+class SaveError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message);
+  }
+}
+
+/** People and groups. Channels, broadcasts and the status have no customer. */
+export const hasCustomer = (chatId: string): boolean => /@(c\.us|lid|g\.us)$/.test(chatId);
+
+function element<K extends keyof HTMLElementTagNameMap>(tag: K, className: string, text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+function button(className: string, text: string, onClick: () => void): HTMLButtonElement {
+  const node = element('button', className, text);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+/**
+ * The chat companion: what WA Pro knows about the customer of the open chat, beside the chat.
+ * It belongs to one chat at a time. When the chat changes, everything of the customer before goes at once.
+ */
+export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
+  private chatId = '';
+  /** The name that WhatsApp shows. */
+  private chatName = '';
+  private view: View = 'empty';
+  private session?: string;
+  private refusedBecause?: string;
+  private denied = false;
+  private data: CompanionData | null = null;
+  private request?: string;
+  private loadTimer?: ReturnType<typeof setTimeout>;
+  private checkTimer?: ReturnType<typeof setInterval>;
+  private waiting = new Map<string, Waiting>();
+  private notes = new NoteKeeper(
+    (contactId, notes, ifNotes) => this.saveNote(contactId, notes, ifNotes),
+    (contactId, state) => this.onNoteState(contactId, state),
+    (contactId, text) => this.sendDraft({ contactId, text }),
+  );
+
+  private root: HTMLElement | null = null;
+  private body: HTMLElement | null = null;
+  private shownRights = '';
+  private tagEditor: TagEditor | null = null;
+  private noteBox: HTMLTextAreaElement | null = null;
+  private noteStatus: HTMLElement | null = null;
+
+  private layout = new CompanionLayout();
+  private openOverChat = false;
+  private cannotMakeRoom = false;
+  private listeners = new Set<() => void>();
+
+  constructor() {
+    super();
+  }
+
+  // ---------- The open chat ----------
+
+  public show(chatId: string, name = ''): void {
+    if (chatId === this.chatId) return;
+    if (!hasCustomer(chatId)) {
+      this.hide();
+      return;
+    }
+    this.leaveChat();
+    this.chatId = chatId;
+    this.chatName = name;
+    this.start();
+    this.updateMode();
+    this.reload();
+    this.announce();
+  }
+
+  /** The name came later than the chat. */
+  public setName(chatId: string, name: string): void {
+    if (!name || chatId !== this.chatId) return;
+    this.chatName = name;
+    this.fill();
+  }
+
+  public hide(): void {
+    if (!this.chatId) return;
+    this.leaveChat();
+    this.chatId = '';
+    this.chatName = '';
+    this.send('COMPANION_CLOSE');
+    this.renderEmpty();
+    this.updateMode();
+    clearInterval(this.checkTimer);
+    this.checkTimer = undefined;
+  }
+
+  /** The panel has started, or the rights or the account have changed. */
+  public onPanelReady(): void {
+    this.denied = false;
+    if (!this.chatId) return;
+    if (!this.isAllowed()) {
+      this.deny();
+      return;
+    }
+    this.updateMode();
+    // Only for other rights: a new box would take the focus from somebody who is typing.
+    if (this.view === 'ready' && this.shownRights !== this.rights()) {
+      if (!this.mayEdit()) void this.notes.flush(this.chatId);
+      this.renderReady();
+    }
+    if (this.view === 'empty') this.reload();
+    else this.load();
+  }
+
+  /** The panel does not work for its account at the moment. It says that it is ready when it goes on. */
+  public onPanelCovered(reason?: string): void {
+    this.refuse(reason);
+  }
+
+  /** Whether the companion is about this chat, or about none. */
+  public isAbout(chatId: string): boolean {
+    return !this.chatId || this.chatId === chatId;
+  }
+
+  /** Whether there is a button that opens it. */
+  public isAvailable(chatId: string): boolean {
+    return hasCustomer(chatId) && this.isAllowed();
+  }
+
+  private isAllowed(): boolean {
+    return !this.denied && PermissionService.getInstance().has('pages', 'contacts');
+  }
+
+  private mayEdit(): boolean {
+    return PermissionService.getInstance().hasOperation('contacts:update');
+  }
+
+  /** The tags of the open chat, as they are now. */
+  public getTags(chatId: string): string[] | undefined {
+    return this.data?.contactId === chatId ? this.data.tags.map(tag => tag.name) : undefined;
+  }
+
+  private leaveChat(): void {
+    if (this.chatId) void this.notes.flush(this.chatId);
+    clearTimeout(this.loadTimer);
+    this.request = undefined;
+    this.data = null;
+  }
+
+  /** Shows the open chat from the start. */
+  private reload(): void {
+    if (this.isOpen()) this.renderLoading();
+    else this.renderEmpty();
+    this.load();
+  }
+
+  private load(): void {
+    clearTimeout(this.loadTimer);
+    if (!this.isAllowed()) return;
+    // An answer to an earlier request is not wanted any more.
+    if (isPanelCovered()) {
+      this.refuse(this.refusedBecause);
+      return;
+    }
+    // The panel tells it again when it has started.
+    if (!MainUI.getInstance().getAppReady()) return;
+    this.request = this.send('COMPANION_OPEN', { contactId: this.chatId, tagsOnly: !this.isOpen() }, 'COMPANION_DATA');
+    this.loadTimer = setTimeout(() => {
+      if (this.view === 'loading') this.renderFailed();
+    }, LOAD_WAIT_MS);
+  }
+
+  // ---------- Messages of the panel ----------
+
+  public receive({ payload, requestId }: PostMessage): void {
+    if (!this.chatId || !requestId || requestId !== this.request) return;
+    const answer = payload as CompanionAnswer<CompanionData>;
+    clearTimeout(this.loadTimer);
+    if (!answer.success) {
+      if (!this.obey(answer) && ['loading', 'refused'].includes(this.view)) this.renderFailed();
+      return;
+    }
+    const { contactId, name, phone, tags, notes, knownTags, session, leftNote } = answer;
+    this.useSession(session);
+    const isOpen = this.isOpen();
+    this.data = isOpen ? { contactId, name, phone, tags, notes, knownTags, session, leftNote } : this.onlyTags(answer);
+    if (!isOpen) this.renderEmpty();
+    else if (this.view === 'ready') this.fill();
+    else this.renderReady();
+    if (isOpen) this.notes.confirm(contactId, notes);
+    this.announce();
+  }
+
+  /** The strip shows them while the companion is collapsed. */
+  private onlyTags({ contactId, tags, session }: CompanionData): CompanionData {
+    return { contactId, tags, session, name: '', phone: '', notes: '', knownTags: [] };
+  }
+
+  private useSession(session: string): void {
+    if (session === this.session) return;
+    if (this.session !== undefined) this.notes.forgetAll();
+    this.session = session;
+  }
+
+  /** What the panel says about the whole companion. True: this was it. */
+  private obey({ code, reason }: { code?: string; reason?: string }): boolean {
+    if (code === NOT_CONFIRMED) this.refuse(reason);
+    else if (code === 'NO_ACCESS' satisfies CompanionRefusal) {
+      this.denied = true;
+      this.deny();
+    } else if (code === 'OTHER_SESSION' satisfies CompanionRefusal) {
+      this.notes.forgetAll();
+      this.session = undefined;
+      this.data = null;
+      if (this.chatId) this.reload();
+    } else return false;
+    return true;
+  }
+
+  private deny(): void {
+    if (this.notes.hasUnsaved()) toast.error(t('companionNoteNoRight'));
+    this.notes.forgetAll();
+    this.leaveChat();
+    this.renderEmpty();
+    this.updateMode();
+    this.announce();
+  }
+
+  public saved({ payload, requestId }: PostMessage): void {
+    const waiting = this.waiting.get(String(requestId));
+    if (!waiting) return;
+    clearTimeout(waiting.timer);
+    this.waiting.delete(String(requestId));
+    const answer = payload as CompanionAnswer;
+    if (answer.success) {
+      waiting.resolve();
+      return;
+    }
+    // First this, so that nobody is told about a text that is not wanted any more.
+    // A late answer about an earlier session says nothing about this one.
+    if (waiting.session === this.session) this.obey(answer);
+    waiting.reject(new SaveError(answer.error || 'SAVE_FAILED', answer.code));
+  }
+
+  private send(type: string, payload?: unknown, response?: string): string {
+    return String(MainUI.getInstance().sendToIframe({ type, payload, response } as PostMessage).requestId);
+  }
+
+  private save(change: CompanionChange): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const id = this.send('COMPANION_SAVE', { ...change, session: this.session }, 'COMPANION_SAVED');
+      const timer = setTimeout(() => {
+        this.waiting.delete(id);
+        reject(new SaveError('NO_ANSWER'));
+      }, SAVE_WAIT_MS);
+      this.waiting.set(id, { resolve, reject, timer, session: this.session });
+    });
+  }
+
+  private sendDraft(draft: CompanionDraft): void {
+    this.send('COMPANION_DRAFT', { ...draft, session: this.session });
+  }
+
+  private async saveNote(contactId: string, notes: string, ifNotes?: string[]): Promise<void> {
+    try {
+      await this.save({ contactId, notes, ...(ifNotes && { ifNotes }) });
+    } catch (error) {
+      if ((error as SaveError).code === 'NOTE_CHANGED' satisfies CompanionRefusal) {
+        // The panel has kept this text and shows it beside the newer note.
+        // Something newer in the box is asked about after the next save.
+        if (this.notes.state(contactId) === 'saving' && this.notes.unsaved(contactId) === notes) this.notes.forget(contactId);
+        if (contactId !== this.chatId) toast.error(t('companionNoteFailedElsewhere'));
+        else if (!this.noteStatus) toast.error(t('companionNoteFailedHere'));
+        else {
+          if (!this.notes.unsaved(contactId)) this.noteStatus.textContent = '';
+          this.fill();
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async changeTags(change: Omit<CompanionChange, 'contactId' | 'notes'>): Promise<void> {
+    const { chatId: contactId, session } = this;
+    if (this.data) {
+      // Shown at once. The panel sends the stored tags afterwards.
+      const added = (change.addTags || []).map(name => this.data!.knownTags.find(tag => tag.name === name) || { name });
+      this.data = { ...this.data, tags: [...this.data.tags.filter(tag => tag.name !== change.removeTag), ...added] };
+      this.fill();
+      this.announce();
+    }
+    try {
+      await this.save({ contactId, ...change });
+    } catch {
+      if (this.view === 'refused' || session !== this.session) return;
+      toast.error(t('companionTagFailed'));
+      if (contactId === this.chatId) this.load();
+    }
+  }
+
+  // ---------- Open and collapsed ----------
+
+  public isOpen(): boolean {
+    return ['beside', 'over'].includes(currentMode());
+  }
+
+  /** Called when it opens or collapses and when the tags change. */
+  public onChange(listener: () => void): void {
+    this.listeners.add(listener);
+  }
+
+  private announce(): void {
+    this.listeners.forEach(listener => listener());
+  }
+
+  public open(): void {
+    if (!this.chatId || !this.isAllowed()) return;
+    if (this.fits()) savePreference(true);
+    else this.openOverChat = true;
+    this.updateMode();
+    this.root?.querySelector<HTMLElement>('.wa-pro-companion-collapse')?.focus();
+  }
+
+  public collapse(returnFocus = true): void {
+    if (currentMode() === 'beside') savePreference(false);
+    this.openOverChat = false;
+    void this.notes.flush(this.chatId);
+    this.updateMode();
+    if (returnFocus) document.querySelector<HTMLElement>('.wa-pro-strip-customer')?.focus();
+  }
+
+  private fits(): boolean {
+    return !this.cannotMakeRoom && this.layout.hasRoom();
+  }
+
+  private updateMode(): void {
+    const before = currentMode();
+    let mode: CompanionMode = 'hidden';
+    if (this.chatId && this.isAllowed()) {
+      const fits = this.fits();
+      if (fits) this.openOverChat = false;
+      mode = fits ? (prefersOpen() ? 'beside' : 'collapsed') : this.openOverChat ? 'over' : 'collapsed';
+    }
+    if (!this.layout.apply(mode)) {
+      this.cannotMakeRoom = true;
+      mode = 'collapsed';
+      this.layout.apply(mode);
+    }
+    if (mode === before) return;
+    const wasOpen = ['beside', 'over'].includes(before);
+    if (this.isOpen() !== wasOpen && ![before, mode].includes('hidden')) {
+      if (mode === 'collapsed') {
+        void this.notes.flush(this.chatId);
+        if (this.data) this.data = this.onlyTags(this.data);
+      }
+      this.reload();
+    } else this.fitNote();
+    this.announce();
+  }
+
+  private start(): void {
+    ensureWAProUI();
+    if (!document.getElementById(STYLE_ID)) {
+      const style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.textContent = COMPANION_CSS;
+      document.head.appendChild(style);
+    }
+    if (!this.root) this.build();
+    if (!this.root!.isConnected) document.body.appendChild(this.root!);
+    // WhatsApp's contact info opens and closes without a message to us.
+    if (!this.checkTimer) this.checkTimer = setInterval(() => this.updateMode(), CHECK_MS);
+  }
+
+  private build(): void {
+    const root = element('aside', 'wa-pro-companion');
+    root.id = 'wa-pro-companion';
+    this.body = element('div', 'wa-pro-companion-body');
+    this.root = root;
+    this.renderHead();
+
+    // Keys that are meant for the companion must not reach WhatsApp's shortcuts.
+    for (const type of ['keydown', 'keypress', 'keyup', 'paste', 'copy', 'cut', 'beforeinput', 'input']) {
+      root.addEventListener(type, event => {
+        // Escape closes the panel when it is open above the page.
+        if (!MainUI.getInstance().isDrawerOpen) event.stopPropagation();
+      });
+    }
+    root.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !event.isComposing && currentMode() === 'over') {
+        event.preventDefault();
+        this.collapse();
+      }
+    });
+    document.addEventListener('pointerdown', event => {
+      if (this.chatId && currentMode() === 'over' && !root.contains(event.target as Node)) this.collapse(false);
+    }, true);
+    window.addEventListener('resize', () => {
+      if (this.chatId) this.updateMode();
+    });
+    window.addEventListener('pagehide', () => void this.notes.flush(this.chatId));
+  }
+
+  private renderHead(): void {
+    if (!this.root || !this.body) return;
+    this.root.setAttribute('aria-label', t('companionTitle'));
+    const head = element('div', 'wa-pro-companion-head');
+    const collapse = button('wa-pro-companion-collapse', '', () => this.collapse());
+    collapse.innerHTML = COLLAPSE_ICON;
+    collapse.setAttribute('aria-label', t('companionCollapse'));
+    collapse.title = t('companionCollapse');
+    head.append(createWAProMark(), element('span', '', 'WA Pro'), collapse);
+    this.root.replaceChildren(head, this.body);
+  }
+
+  // ---------- Content ----------
+
+  private renderEmpty(): void {
+    this.view = 'empty';
+    this.clearParts();
+    this.body?.replaceChildren();
+  }
+
+  private clearParts(): void {
+    this.tagEditor = null;
+    this.noteBox = null;
+    this.noteStatus = null;
+  }
+
+  private renderLoading(): void {
+    this.view = 'loading';
+    this.clearParts();
+    const name = this.chatName;
+    const bars = ['70%', '100%', '55%'].map(width => {
+      const bar = element('div', 'wa-pro-companion-skeleton');
+      bar.style.width = width;
+      return bar;
+    });
+    const status = element('div', '');
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-label', t('loading'));
+    status.append(...bars);
+    this.body!.replaceChildren(...(name ? [element('h2', 'wa-pro-companion-name', name)] : []), status);
+    this.body!.scrollTop = 0;
+  }
+
+  private renderFailed(): void {
+    this.view = 'failed';
+    this.renderCard('', t('companionFailed'), t('companionRetry'), () => {
+      this.renderLoading();
+      this.load();
+    });
+  }
+
+  /** The panel is covered. The companion starts again when it goes on. */
+  private refuse(reason?: string): void {
+    this.refusedBecause = reason;
+    clearTimeout(this.loadTimer);
+    this.request = undefined;
+    this.data = null;
+    this.notes.forgetAll();
+    this.announce();
+    if (!this.chatId || !this.isAllowed()) return;
+    this.view = 'refused';
+    this.renderCard(t(COVER_TITLES[reason || ''] || 'companionRefusedTitle'), t('companionRefusedText'), t('companionRefusedAction'),
+      () => MainUI.getInstance().openDrawer());
+  }
+
+  private renderCard(title: string, text: string, action: string, onClick: () => void): void {
+    this.clearParts();
+    const card = element('div', 'wa-pro-companion-card');
+    card.setAttribute('role', 'status');
+    if (title) card.append(element('strong', '', title));
+    card.append(element('p', '', text), button('wa-pro-companion-primary', action, onClick));
+    this.body!.replaceChildren(card);
+  }
+
+  private rights(): string {
+    const permissions = PermissionService.getInstance();
+    return `${this.mayEdit()} ${permissions.has('contactSettings')}`;
+  }
+
+  private renderReady(): void {
+    if (!this.data) return;
+    this.view = 'ready';
+    this.shownRights = this.rights();
+    const permissions = PermissionService.getInstance();
+    const mayEdit = this.mayEdit();
+
+    const name = element('h2', 'wa-pro-companion-name');
+    const phone = element('p', 'wa-pro-companion-mute wa-pro-companion-phone');
+    this.tagEditor = new TagEditor({
+      add: addTags => void this.changeTags({ addTags }),
+      remove: removeTag => void this.changeTags({ removeTag }),
+    }, mayEdit);
+
+    const note = element('div', 'wa-pro-companion-note');
+    this.noteBox = null;
+    this.noteStatus = null;
+    if (mayEdit) {
+      const contactId = this.chatId;
+      const box = element('textarea', '');
+      box.dir = 'auto';
+      box.setAttribute('aria-label', t('companionNote'));
+      box.placeholder = t('companionNotePlaceholder');
+      box.addEventListener('input', () => {
+        this.notes.type(contactId, box.value, this.data?.notes ?? '');
+        this.fitNote();
+      });
+      box.addEventListener('blur', () => {
+        if (this.notes.state(contactId) === 'typing') void this.notes.flush(contactId);
+      });
+      this.noteBox = box;
+      this.noteStatus = element('div', 'wa-pro-companion-status');
+      this.noteStatus.setAttribute('role', 'status');
+      note.append(this.buildLeftNote(contactId, box), box, this.noteStatus);
+    } else {
+      const text = element('p', '');
+      text.dir = 'auto';
+      note.append(text);
+    }
+
+    this.body!.replaceChildren(name, phone, this.tagEditor.element, note);
+    if (permissions.has('contactSettings')) {
+      this.body!.append(button('wa-pro-companion-link', t('companionMore'), () => this.openContact()));
+    }
+    this.fill();
+    const state = this.notes.state(this.chatId);
+    if (state) this.onNoteState(this.chatId, state);
+  }
+
+  /** A text that was typed and not saved. The person decides, because the stored note can be newer. */
+  private buildLeftNote(contactId: string, box: HTMLTextAreaElement): HTMLElement {
+    const left = element('div', 'wa-pro-companion-card wa-pro-companion-left');
+    left.setAttribute('role', 'status');
+    left.hidden = true;
+    const text = element('p', 'wa-pro-companion-left-text');
+    text.dir = 'auto';
+    const done = () => {
+      this.sendDraft({ contactId, left: true });
+      left.hidden = true;
+      if (this.data) this.data = { ...this.data, leftNote: undefined };
+      box.focus();
+    };
+    left.append(
+      element('strong', '', t('companionLeftNote')), text,
+      button('wa-pro-companion-primary', t('companionLeftNoteAdd'), () => {
+        const [before, added] = [box.value.trim(), text.textContent!];
+        // Often it is the note with more typed after it.
+        box.value = !before || added.trimStart().startsWith(before) ? added : `${before}\n${added}`;
+        this.notes.type(contactId, box.value, this.data?.notes ?? '');
+        this.fitNote();
+        done();
+      }),
+      button('wa-pro-companion-link', t('companionLeftNoteDrop'), done),
+    );
+    return left;
+  }
+
+  /** Puts the data into the parts that are there, so that a box somebody is typing in stays. */
+  private fill(): void {
+    if (!this.data || !this.body || !this.tagEditor) return;
+    const { phone, tags, notes, knownTags } = this.data;
+    // WhatsApp knows a name also for somebody who is not stored.
+    const name = this.data.name || this.chatName;
+    const isGroup = this.chatId.endsWith('@g.us');
+    const digits = (text: string) => text.replace(/\D/g, '');
+    this.body.querySelector('.wa-pro-companion-name')!.textContent = name || phone || t('companionTitle');
+    const phoneLine = this.body.querySelector<HTMLElement>('.wa-pro-companion-phone')!;
+    phoneLine.textContent = phone;
+    phoneLine.hidden = isGroup || !phone || !name || digits(name) === digits(phone);
+    this.tagEditor.update(tags, knownTags);
+
+    const text = this.notes.unsaved(this.chatId) ?? notes;
+    if (!this.noteBox) {
+      this.body.querySelector('.wa-pro-companion-note p')!.textContent = text || t('companionNoNote');
+      return;
+    }
+    const left = this.body.querySelector<HTMLElement>('.wa-pro-companion-left')!;
+    left.hidden = !this.data.leftNote;
+    left.querySelector('.wa-pro-companion-left-text')!.textContent = this.data.leftNote ?? '';
+    // Spaces at the end are not stored. They stay in the box while somebody types.
+    if (this.noteBox.value.trim() !== text.trim()) this.noteBox.value = text;
+    this.fitNote();
+  }
+
+  private fitNote(): void {
+    if (!this.noteBox) return;
+    this.noteBox.style.height = 'auto';
+    if (this.noteBox.scrollHeight) this.noteBox.style.height = `${this.noteBox.scrollHeight}px`;
+  }
+
+  private onNoteState(contactId: string, state: NoteState): void {
+    if (state === 'saved' && this.data?.contactId === contactId && this.noteBox) {
+      this.data = { ...this.data, notes: this.noteBox.value.trim() };
+    }
+    if (state === 'failed' && !this.mayEdit()) {
+      // Trying again would not help.
+      this.notes.forget(contactId);
+      toast.error(t('companionNoteNoRight'));
+      if (contactId === this.chatId) this.fill();
+      return;
+    }
+    if (contactId !== this.chatId || !this.noteStatus) {
+      // Somebody in another chat, or with the companion collapsed, would not see it there.
+      if (state === 'failed') toast.error(t(contactId === this.chatId ? 'companionNoteFailedHere' : 'companionNoteFailedElsewhere'));
+      return;
+    }
+    const texts: Record<NoteState, string> = {
+      typing: '', saving: t('companionSaving'), saved: t('companionSaved'), failed: t('companionSaveFailed'),
+    };
+    this.noteStatus.textContent = texts[state];
+    this.noteStatus.classList.toggle('is-failed', state === 'failed');
+    if (state === 'failed') {
+      this.noteStatus.append(button('', t('companionRetry'), () => void this.notes.flush(contactId)));
+    }
+  }
+
+  private openContact(): void {
+    void this.notes.flush(this.chatId);
+    postMessageToWindow({ type: 'OPEN_CONTACT_SETTINGS', payload: { contactId: this.chatId } });
+  }
+
+  public updateLanguageUI(): void {
+    if (!this.root) return;
+    this.renderHead();
+    if (!this.chatId) return;
+    if (this.view === 'ready') this.renderReady();
+    else if (this.view === 'refused') this.refuse(this.refusedBecause);
+    else if (this.view === 'failed') this.renderFailed();
+  }
+}

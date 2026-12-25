@@ -45,7 +45,7 @@ describe('messages of the WhatsApp page', () => {
     await say({ type, response, requestId: 'r1', payload: { chatId: '1@c.us' } });
     expect(posted()).toEqual([{
       type: answer, requestId: 'r1',
-      payload: { success: false, code: 'NUMBER_NOT_CONFIRMED', error: expect.any(String), message: expect.any(String) },
+      payload: { success: false, code: 'NUMBER_NOT_CONFIRMED', reason: 'SEAT_DISABLED', error: expect.any(String), message: expect.any(String) },
     }]);
   });
 
@@ -83,7 +83,7 @@ describe('what the WhatsApp page is told', () => {
     const ready = sendReady(() => permissions);
     setCover('SEAT_LIMIT_REACHED');
     await ready;
-    expect(sent).toMatchObject([{ covered: true, autoReplyEnabled: false, callAutoReplySettings: { missed: { enabled: false } } }]);
+    expect(sent).toMatchObject([{ covered: true, reason: 'SEAT_LIMIT_REACHED', autoReplyEnabled: false, callAutoReplySettings: { missed: { enabled: false } } }]);
   });
 
   it('is told once for each change, and everything again afterwards', async () => {

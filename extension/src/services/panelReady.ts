@@ -60,7 +60,8 @@ async function readSettings() {
 export async function sendReady(permissions: () => ExtensionPermissionSet): Promise<void> {
   const settings = getCover() ? OFF : await readSettings();
   // Covered while the settings were read.
-  whatsappService.sendToContent('APP_READY', { ...(getCover() ? OFF : settings), permissions: permissions() });
+  const reason = getCover();
+  whatsappService.sendToContent('APP_READY', { ...(reason ? { ...OFF, reason } : settings), permissions: permissions() });
 }
 
 /**

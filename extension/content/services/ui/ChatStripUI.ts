@@ -6,7 +6,7 @@ import { createWAProMark, ensureWAProUI } from '../../utils/waProUI';
 import { CustomData } from '../../../src/types/whatsapp';
 import { t } from '../i18nService';
 import { MainUI } from './MainUI';
-import { PermissionService } from '../PermissionService';
+import { ChatCompanionUI } from '../chatCompanion/ChatCompanionUI';
 
 const STRIP_ID = 'wa-pro-chat-strip';
 const KEEP_ALIVE_MS = 1500;
@@ -73,6 +73,9 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
 
   constructor() {
     super();
+    ChatCompanionUI.getInstance().onChange(() => {
+      if (this.chatId) this.render();
+    });
   }
 
   public mount(chatId: string, customData: CustomData | undefined): void {
@@ -94,6 +97,11 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
     }
+  }
+
+  /** The open chat is another one. The strip comes back with the data of that one. */
+  public leave(chatId: string): void {
+    if (this.chatId && this.chatId !== chatId) this.unmount();
   }
 
   public setShowAIAnalysis(show: boolean): void {
@@ -127,6 +135,11 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
   }
 
   private render(): void {
+    // The companion hears first that the chat has changed.
+    if (!ChatCompanionUI.getInstance().isAbout(this.chatId)) {
+      this.unmount();
+      return;
+    }
     const header = this.findHeader();
     if (!header || !header.parentNode) {
       debugLogger.log('[ChatStrip] Chat header not found');
@@ -135,6 +148,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
 
     // Keep plugin badges that are already in place when re-rendering in the same chat.
     const previousPlugins = this.getPluginContainer();
+    const hadFocus = document.activeElement?.classList.contains('wa-pro-strip-customer');
     document.getElementById(STRIP_ID)?.remove();
 
     const strip = document.createElement('div');
@@ -148,27 +162,33 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
 
     left.appendChild(createWAProMark());
 
-    const tags = (this.customData?.customTags || []).filter((tag) => !!tag && !!String(tag).trim());
-    tags.slice(0, MAX_VISIBLE_TAGS).forEach((tag) => {
-      const chip = document.createElement('span');
-      chip.className = 'wa-pro-chip';
-      chip.textContent = String(tag);
-      left.appendChild(chip);
-    });
-    if (tags.length > MAX_VISIBLE_TAGS) {
-      const more = document.createElement('span');
-      more.className = 'wa-pro-chip';
-      more.textContent = `+${tags.length - MAX_VISIBLE_TAGS}`;
-      more.title = tags.slice(MAX_VISIBLE_TAGS).join(', ');
-      left.appendChild(more);
-    }
+    // The open companion shows the tags itself.
+    const companion = ChatCompanionUI.getInstance();
+    if (!companion.isOpen()) {
+      const tags = (companion.getTags(this.chatId) || this.customData?.customTags || []).filter((tag) => !!tag && !!String(tag).trim());
+      tags.slice(0, MAX_VISIBLE_TAGS).forEach((tag) => {
+        const chip = document.createElement('span');
+        chip.className = 'wa-pro-chip';
+        chip.textContent = String(tag);
+        left.appendChild(chip);
+      });
+      if (tags.length > MAX_VISIBLE_TAGS) {
+        const more = document.createElement('span');
+        more.className = 'wa-pro-chip';
+        more.textContent = `+${tags.length - MAX_VISIBLE_TAGS}`;
+        more.title = tags.slice(MAX_VISIBLE_TAGS).join(', ');
+        left.appendChild(more);
+      }
 
-    const editBtn = document.createElement('button');
-    editBtn.type = 'button';
-    editBtn.className = 'wa-pro-text-btn';
-    editBtn.textContent = tags.length ? t('stripEditCustomer') : t('stripAddTag');
-    editBtn.addEventListener('click', () => this.openCustomer());
-    left.appendChild(editBtn);
+      if (companion.isAvailable(this.chatId)) {
+        const customerBtn = document.createElement('button');
+        customerBtn.type = 'button';
+        customerBtn.className = 'wa-pro-text-btn wa-pro-strip-customer';
+        customerBtn.textContent = t('companionTitle');
+        customerBtn.addEventListener('click', () => companion.open());
+        left.appendChild(customerBtn);
+      }
+    }
 
     const status = getContractStatus(this.customData?.ced);
     if (status.kind !== 'none') {
@@ -206,21 +226,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
     strip.appendChild(right);
     header.insertAdjacentElement('afterend', strip);
     this.strip = strip;
-  }
-
-  private openCustomer(): void {
-    if (!this.chatId) {
-      toast.error(t('pleaseSelectChatFirst'));
-      return;
-    }
-    if (!PermissionService.getInstance().has('contactSettings')) {
-      toast.error(t('noPermission'));
-      return;
-    }
-    postMessageToWindow({
-      type: 'OPEN_CONTACT_SETTINGS',
-      payload: { contactId: this.chatId, customData: this.customData }
-    });
+    if (hadFocus) strip.querySelector<HTMLElement>('.wa-pro-strip-customer')?.focus();
   }
 
   private openAnalysis(): void {

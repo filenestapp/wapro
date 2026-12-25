@@ -536,7 +536,12 @@ class RemoteContactProvider implements ContactDataProvider {
     still();
     if (saved.restored) {
       // Otherwise the next sync would send the former tags and notes that this device still has.
-      await dbUtils.replaceContactContent(id, saved.customData, saved.version, sent?.customData, await waitingFields(id, payload));
+      // A field that was changed here once more stays as it is: that change is sent next, with the value it has here.
+      const now = (await localDataProvider.contacts.get(id))?.customData as any;
+      const unchanged = Object.fromEntries(Object.entries(payload).filter(([field, value]) => isSameValue(now?.[field], value)));
+      const newer = personFields(payload).filter(field => !(field in unchanged));
+      await dbUtils.replaceContactContent(id, saved.customData, saved.version, sent?.customData,
+        [...new Set([...await waitingFields(id, unchanged), ...newer])]);
     } else if ((former?.version ?? 0) < saved.version) {
       // Every edit raised the version here, but the cloud counts them once, so the next sync would replace what others
       // changed there. One less than the cloud has: the sync takes that over.

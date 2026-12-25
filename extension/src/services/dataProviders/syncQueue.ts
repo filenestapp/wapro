@@ -123,7 +123,7 @@ class SyncQueueManager {
   private sending: QueueItem | null = null;
   /** Changes that failed after their file was deleted, whose deletion does not wait here yet. */
   private failed: Array<Change & { payload: any }> = [];
-  /** Changes that are sent without waiting here. */
+  /** Changes that are sent without waiting here, from the moment they are made. */
   private direct = new Set<Change & { payload: any; timestamp: number }>();
   private loaded = new WeakSet<WAProDatabase>();
   /** The account of a sign-in that was not connected yet, and the seat that the server answered with. */
@@ -310,6 +310,8 @@ class SyncQueueManager {
     const single = change.operationType === 'delete' && !isWide(change);
     if (this.queue.some(item => !item.refused && mustKeepOrder(item, change) && !(single && sameRecord(item, change)))) return true;
     if (single) return false;
+    // Two requests of one record can arrive in the other order.
+    if (this.isBehindDirect(change)) return true;
     const refused = this.queue.filter(item => item.refused && sameRecord(item, change));
     await this.resume(refused);
     return refused.length > 0;
@@ -339,10 +341,20 @@ class SyncQueueManager {
     }
   }
 
-  /** Call the returned function when the request has ended. */
+  /**
+   * Call it before `mustWait`, which can change the time of the change, and the returned function when the request has
+   * ended or the change waits here.
+   */
   sendingStarts(change: Change & { payload: any; timestamp: number }): () => void {
     this.direct.add(change);
-    return () => { this.direct.delete(change); };
+    return () => {
+      this.direct.delete(change);
+      if (this.queue.some(item => item.timestamp > change.timestamp && !item.refused && sameRecord(item, change))) void this.processQueue(true);
+    };
+  }
+
+  private isBehindDirect(change: Change & { timestamp: number }): boolean {
+    return [...this.direct].some(older => older.timestamp < change.timestamp && sameRecord(older, change));
   }
 
   /** A change was not sent, and its record was deleted meanwhile. */
@@ -447,7 +459,7 @@ class SyncQueueManager {
       if (item.refused || !this.queue.includes(item) || !maySend(item)) continue;
       // A change of many records that keeps failing must not hold up all others.
       const holdUpLater = () => { if (!(isWide(item) && item.retryCount >= TELL_AFTER)) waiting.push(item); };
-      if (waiting.some(older => mustKeepOrder(older, item)) || (onlyDue && (item.nextTry ?? 0) > Date.now())) {
+      if (waiting.some(older => mustKeepOrder(older, item)) || (item.operationType !== 'delete' && this.isBehindDirect(item)) || (onlyDue && (item.nextTry ?? 0) > Date.now())) {
         holdUpLater();
         continue;
       }

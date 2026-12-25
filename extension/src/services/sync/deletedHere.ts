@@ -41,16 +41,16 @@ export function watchDeletion(account: string, entityType: string, id: string): 
   return () => (deletedAt.get(keyOf(account, entityType, id)) ?? 0) > started;
 }
 
-/** Changes that are being saved and sent, by record. */
-const changing = new Map<string, number>();
+/** The fields of the changes that are being saved and sent, by record. */
+const changing = new Map<string, string[][]>();
 
 /** Call it before the change is saved on this device, and the returned function when it has arrived or waits in the queue. */
-export function changeStarts(account: string, entityType: string, id: string): () => void {
+export function changeStarts(account: string, entityType: string, id: string, fields: string[] = []): () => void {
   const key = keyOf(account, entityType, id);
-  changing.set(key, (changing.get(key) ?? 0) + 1);
+  changing.set(key, [...(changing.get(key) ?? []), fields]);
   return () => {
-    const rest = changing.get(key)! - 1;
-    if (rest > 0) changing.set(key, rest);
+    const rest = changing.get(key)!.filter(change => change !== fields);
+    if (rest.length > 0) changing.set(key, rest);
     else changing.delete(key);
   };
 }
@@ -73,15 +73,17 @@ export async function changeIsRefused(entityType: string, id: string): Promise<b
     .filter(item => !!item.refused && item.account === account && recordType(item.entityType) === recordType(entityType)).count()) > 0;
 }
 
-/** The fields that other changes of a contact in the queue send later. */
+/** The fields that other changes of a contact send later. */
 export async function waitingFields(id: string, sent?: object): Promise<string[]> {
+  // In this order: a change is in the queue before it ends here.
+  const direct = (changing.get(keyOf(currentAccount(), 'contact', id)) ?? []).flat();
   const items = await getCurrentDatabase().syncQueue.where('entityId').equals(id).filter(waitingFor(currentAccount(), 'contact')).toArray();
   // A tag that is renamed everywhere is one of the former tags.
   const fields = items.filter(({ payload }) => !payload?.keepDeleted).flatMap(({ operationType, payload }) =>
     // A contact that was added by hand is sent with all that was typed.
     (operationType !== 'create' ? Object.keys(payload?.payload ?? {})
       : payload?.contactInfo?.isManual ? personFields(payload.customData).filter(field => isFilled(payload.customData[field])) : []));
-  return [...new Set(fields)].filter(field => !(field in (sent ?? {})));
+  return [...new Set([...direct, ...fields])].filter(field => !(field in (sent ?? {})));
 }
 
 /** The same as `changeWaits` for all records of a type. */
