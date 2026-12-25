@@ -56,12 +56,12 @@ export const authErrorMessage = (t, error, operation) => {
   if (status === 409) return t('authErrorEmailExists');
   if (status === 429) return t('authErrorRateLimited');
   if (status === 400 && (operation === 'register' || operation === 'reset')) return t('authErrorCheckDetails');
+  if (status >= 500) return t('authErrorServer');
   if (!status && error instanceof TypeError) return t('authErrorNetwork');
-  if (operation === 'google') {
-    if (status === 0 && error.code === -2) return t('authErrorGoogleTimeout');
-    if (status === 0 && error.code === -1) return t('authErrorNetwork');
-    return t('authErrorGoogleFailed');
-  }
+  // No answer: the details that the user typed were not checked.
+  if (status === 0 && error.code === -1) return t('authErrorNetwork');
+  if (status === 0 && error.code === -2) return t(operation === 'google' ? 'authErrorGoogleTimeout' : 'authErrorServer');
+  if (operation === 'google') return t('authErrorGoogleFailed');
   // Code delivery is also used during Google signup, before any password is entered.
   if (operation === 'sendCode') return t('authErrorFailed');
   return t('billingAuthErrorFallback');

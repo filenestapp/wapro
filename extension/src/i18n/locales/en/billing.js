@@ -154,6 +154,7 @@ export default {
   authErrorRateLimited: "Too many requests. Please wait a moment and try again.",
   authErrorCheckDetails: "Check your details. The password needs at least 8 characters.",
   authErrorNetwork: "Cannot reach the server. Check your connection and try again.",
+  authErrorServer: "Something went wrong. Please try again later.",
   authErrorFailed: "Something went wrong. Please try again.",
   guestBulkLimitRecipients: "Without an account, each bulk send can go to at most {limit} recipients (you selected {count}). Sign in for up to {freeLimit}, or choose Pro for no limit.",
   guestBulkLimitDaily: "Without an account, you can do {limit} bulk sends per day. Sign in or create a free workspace to keep sending today.",

@@ -195,7 +195,8 @@ export class ApiClient {
   }
 
   /**
-   * Refresh the access token using the backend refresh endpoint.
+   * Refresh the access token using the backend refresh endpoint. The result is null when the server
+   * refuses the sign-in; any other problem is thrown, because it says nothing about the sign-in.
    * Deduplicates concurrent refresh calls.
    */
   private async refreshToken(): Promise<string | null> {
@@ -216,10 +217,11 @@ export class ApiClient {
           this.setToken(data.data.token);
           return data.data.token;
         }
-        return null;
-      } catch (err) {
-        console.error('[API] Refresh error:', err);
-        return null;
+        if (res.status === 401 || res.status === 403) return null;
+        throw new ApiError('Something went wrong. Please try again later.', {
+          status: res.status >= 500 ? res.status : 500,
+          code: 'REFRESH_FAILED',
+        });
       } finally {
         this.refreshing = null;
       }
@@ -292,7 +294,8 @@ export class ApiClient {
     };
 
     if (this.token && this.isTokenExpiring() && !this.isTokenExpired()) {
-      const newToken = await this.refreshToken();
+      // The current token still works if this fails.
+      const newToken = await this.refreshToken().catch(() => null);
       if (newToken) {
         headers['Authorization'] = `Bearer ${newToken}`;
       } else {
@@ -305,10 +308,8 @@ export class ApiClient {
     let response = await fetch(url, { ...options, headers });
     let data = await parseJsonSafely(response);
 
-    if (
-      (response.status === 401 || data.message === 'error.auth.invalidToken' || data.code === 401) &&
-      this.token
-    ) {
+    // Only the status counts: the body of another answer says nothing about the sign-in.
+    if (response.status === 401 && this.token) {
       const newToken = await this.refreshToken();
       if (newToken) {
         headers['Authorization'] = `Bearer ${newToken}`;

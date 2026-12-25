@@ -274,14 +274,14 @@ describe('AuthModal email code, reset and Google', () => {
   it.each([
     ['register', 'googleExchange', { kind: 'desktopCode', code: 'c', codeVerifier: 'v', redirectUri: 'http://localhost:12345/callback' }],
     ['login', 'googleSignIn', { kind: 'idToken', idToken: 'test-token' }],
-  ])('shows a Google-specific error after a server failure in %s mode', async (mode, method, credential) => {
+  ])('shows a server problem at the Google sign-in in %s mode', async (mode, method, credential) => {
     vi.spyOn(googleSignIn, 'isGoogleSignInAvailable').mockReturnValue(true);
     vi.spyOn(googleSignIn, 'requestGoogleCredential').mockResolvedValue(credential);
     const request = vi.spyOn(authService, method).mockRejectedValue(new APIError('private diagnostic', 500, 500, null, false));
     renderModal();
     open({ mode });
     fireEvent.click(await screen.findByRole('button', { name: 'Continue with Google' }));
-    expect(await screen.findByText('Google sign-in failed. Please try again.')).toBeInTheDocument();
+    expect(await screen.findByText('Something went wrong. Please try again later.')).toBeInTheDocument();
     expect(request).toHaveBeenCalledTimes(1);
     expect(screen.queryByText(/private diagnostic|check your details/i)).not.toBeInTheDocument();
   });
