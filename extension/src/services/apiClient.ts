@@ -394,7 +394,7 @@ class APIClient {
         // Dispatch event for listeners
         if (typeof window !== 'undefined') {
           window.dispatchEvent(new CustomEvent('api:token-refreshed', {
-            detail: { token: response.data.token }
+            detail: { token: response.data.token, expiresAt: response.data.expiresAt }
           }));
         }
       }

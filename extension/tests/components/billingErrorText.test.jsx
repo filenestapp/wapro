@@ -1,3 +1,4 @@
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -21,6 +22,11 @@ const jsonResponse = (status, body) => ({
   },
   json: async () => body,
   text: async () => JSON.stringify(body),
+});
+
+beforeEach(() => {
+  setOpenNumber('6580001111@c.us');
+  vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
 });
 
 const renderBillingUi = (upgradeProps = {}) => render(
@@ -321,6 +327,7 @@ describe('UpgradeModal checkout and billing portal errors', () => {
     [402, 'SEAT_LIMIT_REACHED', translations.en.billingModalTitleSeatLimit],
   ])('explains a bind that is answered with %s %s in a dialog, without a toast', async (status, code, text) => {
     mockSignIn();
+    authService.bindWhatsApp.mockRestore();
     vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580001111@c.us' });
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(jsonResponse(status, { code, message: 'server text' })));
     renderBillingUi();

@@ -3,8 +3,8 @@ const NOTICE_KEYS: Record<string, string> = {
   WHATSAPP_MISMATCH: 'authWhatsAppMismatch',
 };
 
-/** Whether a text explains such a refusal. It is over once the person tries again. */
-export const isSeatRefusalKey = (key?: string): boolean => Object.values(NOTICE_KEYS).includes(key ?? '');
+/** Whether a text tells why the former sign-in ended. It is over once the person tries again. */
+export const isRefusalKey = (key?: string): boolean => [...Object.values(NOTICE_KEYS), 'authSignInAgain', 'authNoFreeSeat', 'authSeatsFull'].includes(key ?? '');
 
 /** The text for a bind that was refused because this account cannot use the open WhatsApp number (contract §4.1 item 4). */
 export const seatRefusalKey = (error: unknown): string | undefined =>
@@ -18,6 +18,11 @@ export function isTemporaryBindFailure(error: unknown): boolean {
   // Only a definitive client rejection should enter the existing denial path.
   return !(status >= 400 && status < 500) || status === 408 || status === 429;
 }
+
+/** Opens the sign-in form with the reason why it is needed. */
+export const openSignIn = (noticeKey: string, noticeParams?: Record<string, string>): void => {
+  window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey, ...(noticeParams && { noticeParams }) } }));
+};
 
 export interface SeatQuestion {
   /** The number that would take the seat, as WhatsApp names it. */

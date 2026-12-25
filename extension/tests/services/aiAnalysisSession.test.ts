@@ -1,3 +1,4 @@
+import { savedAccount } from '../../src/services/auth/sessionStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -546,7 +547,7 @@ describe('AI analysis SSE session renewal and 401 recovery', () => {
         token: 'opaque-unpersisted-1',
         expiresAt: Math.floor(Date.now() / 1000) + 3600,
       });
-      expect(localStorage.getItem('wapro-auth-session')).toBeNull();
+      expect(savedAccount()).toBeNull();
 
       const recovery = vi.fn(async () => {
         authService._applyAuthenticatedSession({

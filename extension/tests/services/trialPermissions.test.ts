@@ -4,6 +4,8 @@
 // on the branch base (Pro without Flows and Auto-forward) and on the #122 policy. Set
 // WAPRO_PRO_AUTOMATION_POLICY=target (or baseline) to require one policy in isolated validation.
 // All network calls are synthetic (apiClient.request is mocked); nothing is sent.
+import { savedAccount, setOpenNumber } from '../../src/services/auth/sessionStore';
+import { saveSession } from '../helpers/session';
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -130,8 +132,7 @@ function mockApi(routes: Record<string, () => unknown>) {
 function startProSession() {
   const user = { id: 4, externalId: 'seat@c.us', role: 'user' };
   const permissions = restrictedMember(PLANS.pro);
-  localStorage.setItem('wa-plus-auth-token', 'synthetic-access-token');
-  localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant: { id: 7 }, permissions }));
+  saveSession({ token: 'synthetic-access-token', user, tenant: { id: 7 }, permissions }, user.externalId);
   cacheSubscriptionSnapshot(snapshotFor('pro'));
   expect(authService.restoreSession(user.externalId)).toBe(true);
 }
@@ -222,6 +223,7 @@ it('restores the bound WhatsApp seat and its eligible tabs when the panel reopen
     '/auth/bind-whatsapp': () => identity(2, 'seat@c.us'),
   });
   try {
+    setOpenNumber('seat@c.us');
     await authService.login({ email: 'owner@example.invalid', password: 'fixture' });
     const bound = await authService.bindWhatsApp({ id: 'seat@c.us' } as Parameters<typeof authService.bindWhatsApp>[0]);
     expect(bound.user.id).toBe(2);
@@ -229,8 +231,8 @@ it('restores the bound WhatsApp seat and its eligible tabs when the panel reopen
     expect(authService.restoreSession('seat@c.us')).toBe(true);
     expect(authService.getUserId()).toBe(2);
     expect(allowedTabs(seen.at(-1)!.pages)).toEqual(proPolicy().tabs);
-    expect(authService.restoreSession('another@c.us')).toBe(true);
-    expect(allowedTabs(seen.at(-1)!.pages)).toEqual(FREE_TABS);
+    // Another number of this device has its own sign-in.
+    expect(authService.restoreSession('another@c.us')).toBe(false);
     expect(calls).toEqual(['/auth/login', '/auth/bind-whatsapp']);
   } finally {
     authService.logout();
@@ -384,6 +386,7 @@ describe('role-bound session recovery', () => {
   const signIn = () => authService.login({ email: 'qa@example.invalid', password: 'fixture' });
 
   beforeEach(async () => {
+    setOpenNumber('seat@c.us');
     const { websocketService } = await import('../../src/services/websocketService');
     vi.spyOn(websocketService, 'connect').mockRejectedValue(new Error('no realtime in unit tests'));
     vi.spyOn(websocketService, 'disconnect').mockImplementation(() => {});
@@ -485,7 +488,7 @@ describe('role-bound session recovery', () => {
     await expect(billingService.getSubscription()).rejects.toThrow('billing unavailable');
     expect(permissions).toEqual(PLANS.free);
     expect(seen).toEqual([PLANS.free]);
-    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).permissions).toEqual(PLANS.free);
+    expect(savedAccount()!.permissions).toEqual(PLANS.free);
   });
 
   it('restores only the latest confirmed grants on a plan change without waiting for the next poll', async () => {
@@ -502,7 +505,7 @@ describe('role-bound session recovery', () => {
     expect(allowedTabs(seen.at(-1)!.pages)).toEqual(FREE_TABS);
     cacheSubscriptionSnapshot(snapshotFor('business'));
     expect(seen.at(-1)).toEqual(role);
-    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).permissions).toEqual(role);
+    expect(savedAccount()!.permissions).toEqual(role);
     cacheSubscriptionSnapshot(snapshotFor('free'));
     cacheSubscriptionSnapshot(snapshotFor('business'));
     expect(seen.at(-1)).toEqual(role);
@@ -530,11 +533,10 @@ describe('role-bound session recovery', () => {
     expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
   });
 
-  it('rejects a lease for another tenant or WhatsApp seat', async () => {
+  it('rejects a lease for another tenant, and has no session for another number', async () => {
     mockApi({ '/auth/login': () => ({ ...session(7, PLANS.business), subscription: snapshotFor('business') }) });
     await authService.login({ email: 'qa@example.invalid', password: 'fixture' });
-    expect(authService.restoreSession('different@c.us')).toBe(true);
-    expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
+    expect(authService.restoreSession('different@c.us')).toBe(false);
     cacheSubscriptionSnapshot(snapshotFor('business', { tenantId: 8 }));
     expect(authService.restoreSession('seat@c.us')).toBe(true);
     expect(authService.getState().lastPermissions?.pages.credentials).toBe(false);
@@ -570,7 +572,7 @@ describe('role-bound session recovery', () => {
     expect(getCachedSubscriptionSnapshot()).toBeNull();
     expect(authService.getState().userAuth?.tenant?.id).toBe(8);
     expect(authService.getState().lastPermissions).toEqual(PLANS.free);
-    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).tenant.id).toBe(8);
+    expect(savedAccount()!.tenant.id).toBe(8);
     expect(apiClient.getAuthToken()).toBe(destination.token);
   });
 });

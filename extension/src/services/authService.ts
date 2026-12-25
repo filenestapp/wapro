@@ -19,10 +19,21 @@ import {
 } from './billingService';
 import { isTemporaryBindFailure } from './auth/seatRefusal';
 import { withGuestBulkAllowance } from './guestBulkLimit';
+import {
+  SIGN_IN_LOST_EVENT, getOpenNumber, readSession, readSignIn, remove, sameAccount, sessionKey, setOpenNumber, signInKey, write,
+  type StoredSession,
+} from './auth/sessionStore';
 
-const AUTH_TOKEN_KEY = 'wa-plus-auth-token';
-const REFRESH_TOKEN_KEY = 'wapro-refresh-token';
-const SESSION_USER_KEY = 'wapro-auth-session';
+// Where one sign-in per device was saved before. Not read any more.
+const FORMER_KEYS = ['wa-plus-auth-token', 'wapro-refresh-token', 'wapro-auth-session'];
+
+/** Where the sign-in of this panel is saved: as a new one with an ID, or as the connected one of the number. */
+interface SavedAs {
+  number: string;
+  signInId?: string;
+  /** The storage refused it, so it is only in this page. */
+  unsaved: boolean;
+}
 
 interface IdentifyUserPayload {
   user: {
@@ -154,7 +165,6 @@ interface AuthServiceState {
   networkMonitoringStarted: boolean;
   boundHandleNetworkOnline: EventListener | null;
   boundHandleNetworkOffline: EventListener | null;
-  boundHandleTokenRefreshed: EventListener | null;
 }
 
 export interface AccountEmailStatus {
@@ -206,15 +216,8 @@ function offlinePermissions(session: Pick<IdentifyUserResponse, 'user' | 'tenant
   return intersectPermissions(normalizeExtensionPermissions(permissions), lease?.permissions || free);
 }
 
-function persistSession(session: IdentifyUserResponse) {
-  const { user, tenant, expiresAt, permissions } = session;
-  try {
-    localStorage.setItem(SESSION_USER_KEY, JSON.stringify({ user, tenant, expiresAt, permissions }));
-  } catch {
-    // A failed write must not leave a less restrictive role available for restart.
-    try { localStorage.removeItem(SESSION_USER_KEY); } catch { /* Storage unavailable. */ }
-  }
-}
+const toStored = ({ token, refreshToken, user, tenant, expiresAt, permissions }: IdentifyUserResponse): StoredSession =>
+  ({ token, refreshToken, user, tenant, expiresAt, permissions });
 
 export const authService = {
   _state: {
@@ -229,7 +232,6 @@ export const authService = {
     networkMonitoringStarted: false,
     boundHandleNetworkOnline: null,
     boundHandleNetworkOffline: null,
-    boundHandleTokenRefreshed: null,
   } as AuthServiceState,
 
   // Bumped whenever the signed-in account changes (sign-in, sign-out). A request that started
@@ -240,6 +242,8 @@ export const authService = {
   _numberConfirmed: true,
   // Whether that is still open: from the sign-in or the start until the server has answered with yes or no.
   _waitingForNumber: false,
+  // null while signed out, and for a session that is not saved at all (identify).
+  _savedAs: null as SavedAs | null,
 
   getSessionGeneration(): number {
     return this._sessionGeneration;
@@ -276,6 +280,40 @@ export const authService = {
     return this._waitingForNumber;
   },
 
+  /** Whether the saved sign-in is still the one of this page. Another tab may have signed out or in meanwhile. */
+  _isStillSaved(): boolean {
+    const session = this._state.userAuth;
+    if (!this._savedAs || !session) return false;
+    const { number, signInId, unsaved } = this._savedAs;
+    if (signInId) {
+      const stored = readSignIn(number);
+      return stored ? stored.id === signInId : unsaved;
+    }
+    const stored = readSession(number);
+    return stored ? sameAccount(stored, session) : unsaved;
+  },
+
+  /** Saves new permissions, names or a renewed token of the same account. */
+  _saveSession(): void {
+    const savedAs = this._savedAs;
+    if (!savedAs || !this._isStillSaved()) return;
+    const session = toStored(this._state.userAuth!);
+    savedAs.unsaved = savedAs.signInId
+      ? !write(signInKey(savedAs.number), { ...session, id: savedAs.signInId })
+      : !write(sessionKey(savedAs.number), session);
+  },
+
+  /** The server has connected the sign-in of this page to the number. The answer may name another seat of the workspace. */
+  _saveConnected(): void {
+    const savedAs = this._savedAs;
+    if (!savedAs) return;
+    const saved = write(sessionKey(savedAs.number), toStored(this._state.userAuth!));
+    // If it could not be saved, the next start connects the new sign-in once more.
+    if (savedAs.signInId && !saved) return;
+    if (savedAs.signInId) remove(signInKey(savedAs.number));
+    this._savedAs = { number: savedAs.number, unsaved: !saved };
+  },
+
   _applyAuthenticatedSession(data: IdentifyUserResponse, startupManaged = false, numberConfirmed = true): IdentifyUserResponse {
     if (!data || typeof data.token !== 'string' || !data.token || !data.user || typeof data.user.id !== 'number') {
       throw new Error('Unexpected sign-in response');
@@ -296,16 +334,6 @@ export const authService = {
       apiClient.setRefreshToken(data.refreshToken || null);
       if (data.expiresAt) {
         apiClient.setTokenExpiresAt(data.expiresAt);
-      }
-      try {
-        localStorage.setItem(AUTH_TOKEN_KEY, data.token);
-        if (data.refreshToken) localStorage.setItem(REFRESH_TOKEN_KEY, data.refreshToken);
-        else localStorage.removeItem(REFRESH_TOKEN_KEY);
-        persistSession(data);
-      } catch (storageError) {
-        // A partially saved token and an old role must never be restored together.
-        try { localStorage.removeItem(SESSION_USER_KEY); } catch { /* Storage unavailable. */ }
-        debugLogger.warn('AuthService: Failed to persist auth session:', storageError);
       }
 
       if (numberConfirmed) websocketService.connect(data.token, true)
@@ -381,44 +409,54 @@ export const authService = {
     this._emitPermissionsUpdated(offlinePermissions(session, externalId));
   },
 
-  restoreSession(externalId?: string): boolean {
-    try {
-      const token = localStorage.getItem(AUTH_TOKEN_KEY);
-      if (!token) {
-        return false;
-      }
-      apiClient.setAuthToken(token);
-      const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
-      if (refreshToken) {
-        apiClient.setRefreshToken(refreshToken);
-      }
-      const rawSession = localStorage.getItem(SESSION_USER_KEY);
-      if (rawSession) {
-        const parsed = JSON.parse(rawSession);
-        if (parsed?.expiresAt) {
-          apiClient.setTokenExpiresAt(parsed.expiresAt);
-        }
-        const permissions = offlinePermissions(parsed, externalId);
-        this._state.userAuth = {
-          user: parsed.user,
-          tenant: parsed.tenant,
-          token,
-          refreshToken: refreshToken || undefined,
-          expiresAt: parsed.expiresAt || 0,
-          permissions,
-        };
-        this._state.lastIdentifyResult = this._state.userAuth;
-        this._state.userId = parsed?.user?.id || 0;
-        this._state.isAuthenticated = true;
-        this._numberConfirmed = false;
-        this._waitingForNumber = true;
-        this._emitPermissionsUpdated(permissions);
-        this._emitSessionChanged();
-      }
-      return true;
-    } catch {
-      return false;
-    }
+  /** Loads what is saved for this WhatsApp number. A new sign-in that is not connected yet comes first, unless only the connected one is wanted. */
+  restoreSession(number: string, startupManaged = false, connectedOnly = false): boolean {
+    setOpenNumber(number);
+    FORMER_KEYS.forEach(remove);
+    const signIn = connectedOnly ? null : readSignIn(number);
+    const stored = signIn ?? readSession(number);
+    // The plan is saved once per device, so it may belong to the account of another number.
+    const snapshot = getCachedSubscriptionSnapshot();
+    if (snapshot && 'tenantId' in snapshot && snapshot.tenantId !== stored?.tenant?.id) cacheSubscriptionSnapshot(null);
+    if (!stored) return false;
+
+    const { id: _id, ...session } = stored as StoredSession & { id?: string };
+    apiClient.setAuthToken(session.token);
+    apiClient.setRefreshToken(session.refreshToken || null);
+    apiClient.setTokenExpiresAt(session.expiresAt || 0);
+    const permissions = offlinePermissions(session as IdentifyUserResponse, number);
+    this._savedAs = { number, signInId: signIn?.id, unsaved: false };
+    this._state.userAuth = { ...(session as IdentifyUserResponse), expiresAt: session.expiresAt || 0, permissions };
+    this._state.lastIdentifyResult = this._state.userAuth;
+    this._state.userId = session.user.id;
+    this._state.isAuthenticated = true;
+    this._numberConfirmed = false;
+    this._waitingForNumber = true;
+    this._emitPermissionsUpdated(permissions);
+    this._emitSessionChanged(startupManaged);
+    return true;
+  },
+
+  /** Whether a connected sign-in is kept for the number while this page uses a new one. */
+  hasFormerSession(): boolean {
+    return Boolean(this._savedAs?.signInId && readSession(this._savedAs.number));
+  },
+
+  /** Drops a new sign-in that cannot be connected and loads the former one of the number. False without a former one. */
+  returnToFormerSession(): boolean {
+    if (!this.hasFormerSession()) return false;
+    const { number, signInId } = this._savedAs!;
+    if (readSignIn(number)?.id === signInId) remove(signInKey(number));
+    this._sessionGeneration += 1;
+    this.stopPermissionsUpdate();
+    websocketService.disconnect();
+    return this.restoreSession(number, true, true);
+  },
+
+  /** How the person knows the signed-in account. */
+  getAccountName(): string {
+    const user = this._state.userAuth?.user;
+    return user?.email || user?.displayName || this._savedAs?.number.split('@')[0] || '';
   },
 
   async register(payload: RegisterPayload, options?: SignInOptions): Promise<IdentifyUserResponse> {
@@ -454,7 +492,7 @@ export const authService = {
     if (session?.user && session.tenant) {
       session.user.displayName = displayName;
       session.tenant.name = workspaceName;
-      persistSession(session);
+      this._saveSession();
     }
     return { displayName, workspaceName };
   },
@@ -548,7 +586,7 @@ export const authService = {
 
   // Applies a sign-in answer only if the form that asked for it still wants it (the user may have
   // closed the dialog or started another sign-in meanwhile).
-  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions, numberConfirmed = false): IdentifyUserResponse {
+  _applyIfCurrent(data: IdentifyUserResponse | undefined, options?: SignInOptions): IdentifyUserResponse {
     if (options?.isCurrent && !options.isCurrent()) {
       throw new StaleSignInError();
     }
@@ -558,7 +596,14 @@ export const authService = {
         throw new GoogleAccountMismatchError();
       }
     }
-    return this._applyAuthenticatedSession(data as IdentifyUserResponse, false, numberConfirmed);
+    const session = this._applyAuthenticatedSession(data as IdentifyUserResponse, false, false);
+    // Saved at once, so that a reload before it is connected does not lose it.
+    const number = getOpenNumber();
+    if (number) {
+      const id = crypto.randomUUID();
+      this._savedAs = { number, signInId: id, unsaved: !write(signInKey(number), { ...toStored(session), id }) };
+    }
+    return session;
   },
 
   // Google sign-in with an ID token (extension, contract §4.1 item 8).
@@ -599,8 +644,10 @@ export const authService = {
     return this._applyIfCurrent(response.data, options);
   },
 
-  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
+  async bindWhatsApp(currentUser: WAContact, locale?: string, options?: SignInOptions & { resume?: boolean; startupManaged?: boolean; confirmNewSeat?: boolean; background?: boolean }): Promise<IdentifyUserResponse> {
     const generation = this._sessionGeneration;
+    // It is saved for one number, and another tab may have ended it.
+    if (this._savedAs && (this._savedAs.number !== currentUser.id || !this._isStillSaved())) throw new StaleSignInError();
     const response = await apiClient.request<IdentifyUserResponse, BindWhatsAppPayload>('/auth/bind-whatsapp', {
       method: 'POST',
       skipWebSocket: true,
@@ -629,17 +676,32 @@ export const authService = {
     if (generation !== this._sessionGeneration) {
       throw new StaleSignInError();
     }
+    if (this._savedAs && !this._isStillSaved()) throw new StaleSignInError();
+    if (options?.isCurrent && !options.isCurrent()) throw new StaleSignInError();
     if (options?.resume) {
       if (!options.isCurrent?.() || response.data.user?.externalId !== currentUser.id ||
           response.data.tenant?.id !== this._state.userAuth?.tenant?.id) {
         throw new StaleSignInError();
       }
-      return this._applyAuthenticatedSession(response.data, true);
     }
-    return this._applyIfCurrent(response.data, options, true);
+    const session = this._applyAuthenticatedSession(response.data, options?.startupManaged);
+    this._saveConnected();
+    return session;
   },
 
-  logout(options?: { startupManaged: boolean }): void {
+  /**
+   * Signs this number out, in every tab.
+   * `refused`: the server refused the sign-in of this page. What another tab saved meanwhile stays.
+   * `savedElsewhere`: another tab has signed out, so nothing is left to remove.
+   */
+  logout(options?: { startupManaged?: boolean; refused?: boolean; savedElsewhere?: boolean }): void {
+    const number = this._savedAs?.number ?? getOpenNumber();
+    if (number && !options?.savedElsewhere) {
+      const signIn = readSignIn(number);
+      if (!options?.refused || signIn?.id === this._savedAs?.signInId) remove(signInKey(number));
+      if (!options?.refused || readSession(number)?.token === apiClient.getAuthToken()) remove(sessionKey(number));
+    }
+    this._savedAs = null;
     this._sessionGeneration += 1;
     this._numberConfirmed = true;
     this._waitingForNumber = false;
@@ -647,11 +709,6 @@ export const authService = {
     apiClient.setAuthToken(null);
     apiClient.setRefreshToken(null);
     websocketService.disconnect();
-    try {
-      localStorage.removeItem(AUTH_TOKEN_KEY);
-      localStorage.removeItem(REFRESH_TOKEN_KEY);
-      localStorage.removeItem(SESSION_USER_KEY);
-    } catch {}
     cacheSubscriptionSnapshot(null);
 
     const defaults = withGuestBulkAllowance(this.getDefaultPermissionSet());
@@ -686,6 +743,8 @@ export const authService = {
 
       if (!current()) throw new StaleSignInError();
       const data = response.data;
+      // The answer is not saved, and must not be written over a saved sign-in either.
+      this._savedAs = null;
       if (data?.token) {
         return this._applyAuthenticatedSession(data, Boolean(startupCurrent));
       }
@@ -725,6 +784,7 @@ export const authService = {
       this._state.isOnline = false;
       // Startup owns one retry loop for both seat binding and guest identification.
       if (!startupCurrent) this.startNetworkRecovery(currentUser, locale);
+      this._savedAs = null;
       return this._buildGuestFallback(currentUser, locale, Boolean(startupCurrent));
     }
   },
@@ -769,7 +829,7 @@ export const authService = {
       onlineGrants.set(session, grants);
       const permissions = limitToPlan(grants, session, getCachedSubscriptionSnapshot());
       this._emitPermissionsUpdated(permissions);
-      persistSession(session);
+      this._saveSession();
       return permissions;
     } catch (error) {
       if (stale()) return current();
@@ -827,16 +887,39 @@ export const authService = {
     if (typeof window !== 'undefined') {
       this._state.boundHandleNetworkOnline ||= this.handleNetworkOnline.bind(this) as EventListener;
       this._state.boundHandleNetworkOffline ||= this.handleNetworkOffline.bind(this) as EventListener;
-      this._state.boundHandleTokenRefreshed ||= this.handleTokenRefreshed.bind(this) as EventListener;
       window.addEventListener('online', this._state.boundHandleNetworkOnline);
       window.addEventListener('offline', this._state.boundHandleNetworkOffline);
-      window.addEventListener('api:token-refreshed', this._state.boundHandleTokenRefreshed);
       this._state.networkMonitoringStarted = true;
     }
   },
 
-  handleTokenRefreshed(_event: CustomEvent<{ token: string }>) {
-    debugLogger.log('AuthService: Token refreshed event received');
+  _onTokenRefreshed(token: string, expiresAt?: number): void {
+    const session = this._state.userAuth;
+    if (!session || !this._state.isAuthenticated) return;
+    session.token = token;
+    if (expiresAt) session.expiresAt = expiresAt;
+    this._saveSession();
+  },
+
+  /** Another tab changed something in the storage. A new sign-in there counts only once it is connected. */
+  _onStorageChanged(key: string | null): void {
+    const session = this._state.userAuth;
+    if (!this._savedAs || !session) return;
+    if (this._savedAs.signInId) {
+      if (!this._isStillSaved()) window.dispatchEvent(new Event(SIGN_IN_LOST_EVENT));
+      return;
+    }
+    const { number } = this._savedAs;
+    if (key !== null && key !== sessionKey(number)) return;
+    const stored = readSession(number);
+    if (!stored) {
+      this.logout({ savedElsewhere: true });
+    } else if (sameAccount(stored, session) && stored.token !== session.token) {
+      session.token = stored.token;
+      session.expiresAt = stored.expiresAt;
+      apiClient.setAuthToken(stored.token);
+      apiClient.setTokenExpiresAt(stored.expiresAt);
+    }
   },
 
   startNetworkRecovery(currentUser: WAContact, locale?: string) {
@@ -920,9 +1003,6 @@ export const authService = {
       if (this._state.boundHandleNetworkOffline) {
         window.removeEventListener('offline', this._state.boundHandleNetworkOffline);
       }
-      if (this._state.boundHandleTokenRefreshed) {
-        window.removeEventListener('api:token-refreshed', this._state.boundHandleTokenRefreshed);
-      }
       this._state.networkMonitoringStarted = false;
     }
   },
@@ -936,6 +1016,14 @@ export const authService = {
 apiClient.setSignedInCheck(() => authService.isAuthenticated());
 apiClient.setNumberConfirmedCheck(() => authService.isNumberConfirmed());
 
+if (typeof window !== 'undefined') {
+  window.addEventListener('api:token-refreshed', (event) => {
+    const { token, expiresAt } = (event as CustomEvent<{ token: string; expiresAt?: number }>).detail;
+    authService._onTokenRefreshed(token, expiresAt);
+  });
+  window.addEventListener('storage', (event) => authService._onStorageChanged(event.key));
+}
+
 export type { IdentifyUserResponse };
 
 if (typeof window !== 'undefined') {
@@ -948,7 +1036,7 @@ if (typeof window !== 'undefined') {
     const grants = session && onlineGrants.get(session);
     if (session && grants) {
       authService._emitPermissionsUpdated(limitToPlan(grants, session, snapshot));
-      persistSession(session);
+      authService._saveSession();
       return;
     }
     // Without a fresh server read, a plan can only narrow the existing access.

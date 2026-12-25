@@ -1,4 +1,5 @@
 import { chatListSyncManager } from '../../src/services/sync/chatListSyncManager';
+import { savedToken, saveSession } from '../helpers/session';
 import React, { StrictMode } from 'react';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -52,9 +53,7 @@ beforeEach(() => {
   vi.spyOn(websocketService, 'connect').mockResolvedValue(undefined as any);
   authService.logout();
   localStorage.clear();
-  localStorage.setItem('wa-plus-auth-token', 'fixture-access');
-  localStorage.setItem('wapro-refresh-token', 'fixture-refresh');
-  localStorage.setItem('wapro-auth-session', JSON.stringify(session));
+  saveSession({ ...session, token: 'fixture-access', refreshToken: 'fixture-refresh' }, seat.id);
   vi.spyOn(syncSettings, 'isCloudSyncEnabled').mockResolvedValue(false);
   vi.spyOn(db, 'initializeDatabase').mockResolvedValue(undefined as any);
   vi.spyOn(db, 'getCurrentDatabase').mockReturnValue({} as any);
@@ -116,14 +115,14 @@ it.each([true, false])('keeps a single startup through locale changes (API onlin
   expect(appStartupManager.getState().isInitialized).toBe(true);
   expect(screen.getByRole('button', { name: '退出登录' })).toBeTruthy();
   expect(bindCount()).toBe(1);
-  expect(localStorage.getItem('wa-plus-auth-token')).toBe(online ? 'bound' : 'fixture-access');
+  expect(savedToken(seat.id)).toBe(online ? 'bound' : 'fixture-access');
   await act(async () => { screen.getByText('Change locale').click(); });
   await advance(10);
   expect(init).toHaveBeenCalledTimes(1);
   apiReady = true;
   await advance(30_200);
   expect(appStartupManager.getState().authStatus).toBe('online');
-  expect(localStorage.getItem('wa-plus-auth-token')).toBe('bound');
+  expect(savedToken(seat.id)).toBe('bound');
   expect(bindCount()).toBe(online ? 1 : 2);
   expect(requests.some(p => p.endsWith('/auth/identify'))).toBe(false);
   expect(websocketService.connect).toHaveBeenCalledTimes(1);
@@ -153,6 +152,16 @@ it('accepts a late bridge event once and keeps an in-flight bind through a langu
   expect(appStartupManager.getState().authStatus).toBe('online');
   expect(bindCount()).toBe(1);
   expect(websocketService.connect).toHaveBeenCalledOnce();
+  view.unmount();
+});
+
+it('asks for the state, because the desktop app does not report it again after a reload', async () => {
+  whatsappService.handleStatusChange({ payload: { ready: false } } as any);
+  const ask = vi.spyOn(whatsappService, 'checkStatus').mockResolvedValue({ ready: false } as any);
+  const view = render(<App />);
+  await act(async () => { releaseLanguage(); });
+  await advance(5);
+  expect(ask).toHaveBeenCalled();
   view.unmount();
 });
 
@@ -223,6 +232,7 @@ it.each(['SEAT_DISABLED', 'WHATSAPP_MISMATCH'])('signs out and opens the sign-in
   await advance(200);
   expect(authService.isAuthenticated()).toBe(true);
   vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new APIError('refused', 409, code, null, false));
+  const giveUp = vi.spyOn(appStartupManager, 'giveUpSignIn');
   const opened = vi.fn();
   window.addEventListener('billing:open-auth', opened);
   let recovered;
@@ -232,5 +242,6 @@ it.each(['SEAT_DISABLED', 'WHATSAPP_MISMATCH'])('signs out and opens the sign-in
   expect(authService.isAuthenticated()).toBe(false);
   expect(opened).toHaveBeenCalledOnce();
   expect(opened.mock.calls[0][0].detail).toEqual({ mode: 'login', noticeKey: seatRefusalKey({ code }) });
+  expect(giveUp).toHaveBeenCalledOnce();
   view.unmount();
 });

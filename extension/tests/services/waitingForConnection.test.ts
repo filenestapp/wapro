@@ -4,6 +4,7 @@ import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
 import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { hybridDataProvider } from '../../src/services/dataProviders/hybridProvider';
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import { syncQueue } from '../../src/services/dataProviders/syncQueue';
 import { integrationErrorText } from '../../src/services/integrationService';
 import { assertMayUpload, mayUploadFiles } from '../../src/services/mediaService';
@@ -28,6 +29,7 @@ const addPlugin = () => hybridDataProvider.plugins.create({ id: 'x1', name: 'One
 
 beforeEach(async () => {
   sent = [];
+  setOpenNumber(seat.id);
   await initializeDatabase(seat.id, { skipDefaults: true });
   await db.settings.put({ key: 'cloudSyncEnabled', value: true } as any);
   hybridDataProvider.setOnlineStatus(true);
@@ -44,6 +46,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   authService.logout();
+  setOpenNumber(null);
   authService.cleanup();
   todoSyncManager.cancelRetry();
   cacheSubscriptionSnapshot(null);

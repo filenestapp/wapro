@@ -15,6 +15,7 @@ import { campaignSyncManager } from './sync/campaignSyncManager';
 import { timeBasedReplySyncManager } from './sync/timeBasedReplySyncManager';
 import { actionSyncManager } from './sync/actionSyncManager';
 import { websocketService } from './websocketService';
+import { SIGN_IN_LOST_EVENT, getOpenNumber, readSession } from './auth/sessionStore';
 import { networkManager } from './networkManager';
 import whatsappService from './whatsapp';
 import { customTagSyncManager } from './sync/customTagSyncManager';
@@ -31,9 +32,10 @@ import { rememberAccount } from './lastAccount';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
 import { readGiven, writeGiven } from './sync/sharedNotes';
 import { applyPublicTodo, newContent } from './sync/publicTodos';
-import { askForSeat, isTemporaryBindFailure, seatQuestion, seatRefusalKey, type SeatQuestion } from './auth/seatRefusal';
+import { askForSeat, isTemporaryBindFailure, openSignIn, seatQuestion, seatRefusalKey, type SeatQuestion } from './auth/seatRefusal';
 import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSyncManager';
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
+import type { WAContact } from '../types/whatsapp';
 
 const PUBLIC_CONFIG_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
@@ -128,6 +130,10 @@ class AppStartupManager {
   private askedGeneration?: number;
   private monitoring = false;
   private connecting?: ReturnType<typeof setTimeout>;
+  private stopNetworkRecovery?: () => void;
+  // The start is choosing the account. Who else changes it meanwhile leaves going online to the start.
+  private choosingAccount = false;
+  private givingUp?: Promise<void>;
   private startupGeneration = 0;
   private publicConfigSyncInterval: NodeJS.Timeout | null = null;
   private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
@@ -157,7 +163,13 @@ class AppStartupManager {
     try {
 
       // Restore the commercial seat before considering guest identification.
-      await this.handleAuthentication(currentUser, locale);
+      this.choosingAccount = true;
+      try {
+        await this.handleAuthentication(currentUser, locale);
+        await this.givingUp;
+      } finally {
+        if (startup === this.startupGeneration) this.choosingAccount = false;
+      }
       if (startup !== this.startupGeneration) return;
 
       // Rebuilding the queue can immediately send pending writes.
@@ -183,16 +195,17 @@ class AppStartupManager {
     }
   }
 
-  private async handleAuthentication(currentUser: any, locale?: string, retry?: PendingSeat): Promise<void> {
+  private async handleAuthentication(currentUser: any, locale?: string, retry?: PendingSeat, restored = false): Promise<void> {
     const startup = this.startupGeneration;
     const current = () => startup === this.startupGeneration && !this.sessionChangedSinceStartup;
     try {
       debugLogger.log('AppStartupManager: Attempting authentication...');
-      if (retry || authService.restoreSession(currentUser.id)) {
+      if (retry || restored || authService.restoreSession(currentUser.id, true)) {
         const generation = authService.getSessionGeneration();
         try {
           const boundResult = await authService.bindWhatsApp(currentUser, locale, {
             resume: Boolean(retry),
+            startupManaged: true,
             isCurrent: () => current() && this.pendingSeat === retry,
           });
           if (boundResult?.token) {
@@ -224,15 +237,24 @@ class AppStartupManager {
             this.waitForSeat(question);
             return;
           }
+          const noticeKey = seatRefusalKey(bindError);
+          const params = { account: authService.getAccountName() };
+          if (authService.returnToFormerSession()) {
+            // Only the new sign-in was refused. The one before it still works with this number.
+            // The upgrade dialog has closed together with the new one, so a text says it.
+            openSignIn(noticeKey ?? (bindError?.code === 'SEAT_LIMIT_REACHED' ? 'authNoFreeSeat' : 'authSignInAgain'), params);
+            await this.handleAuthentication(currentUser, locale, undefined, true);
+            // A full workspace of the former one leaves it saved but not in use.
+            const formerIsFull = !authService.isAuthenticated() && readSession(currentUser.id) !== null;
+            if (current() && bindError?.code === 'SEAT_LIMIT_REACHED' && formerIsFull) openSignIn('authSeatsFull', params);
+            return;
+          }
           if (bindError?.code === 'SEAT_LIMIT_REACHED') {
             debugLogger.warn('AppStartupManager: WhatsApp seat limit reached during session restore');
           } else {
             debugLogger.warn('AppStartupManager: Stored session bind failed, falling back to identify:', bindError);
-            authService.logout({ startupManaged: true });
-            const noticeKey = seatRefusalKey(bindError);
-            if (noticeKey) {
-              window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
-            }
+            authService.logout({ startupManaged: true, refused: true });
+            if (noticeKey || restored) openSignIn(noticeKey ?? 'authSignInAgain', params);
           }
         }
       }
@@ -350,38 +372,78 @@ class AppStartupManager {
     const mayConnect = () => waits() && !isDispatching();
     if (!waits()) return;
     this.connecting = setTimeout(async () => {
-      const user = await whatsappService.getCurrentUser(true).catch(() => null);
-      if (user && user.id && mayConnect()) {
+      const number = getOpenNumber();
+      const found = await whatsappService.getCurrentUser(true).catch(() => null);
+      if (number && mayConnect()) {
+        // The name and the picture may come later.
+        const user = (found && found.id === number ? found : { id: number }) as WAContact;
         try {
           await authService.bindWhatsApp(user, undefined, { isCurrent: mayConnect, background: true });
         } catch (error) {
           if (!sameSession()) return;
           // Every answer would interrupt what was started meanwhile. The next try gets it again.
           if (isDispatching()) return this.keepConnecting();
+          if (error instanceof StaleSignInError) {
+            // Another tab ended it, before the browser has told this one.
+            void this.giveUpSignIn(user);
+            return;
+          }
           const question = seatQuestion(error, user);
           if (question) {
             this.waitForSeat(question);
             return;
           }
-          if (!isTemporaryBindFailure(error)) this.explainRefusal(error as APIError);
+          if (!isTemporaryBindFailure(error)) this.explainRefusal(error as APIError, user);
         }
       }
       if (sameSession()) this.keepConnecting();
     }, 30_000);
   }
 
-  private explainRefusal(error: APIError): void {
+  private explainRefusal(error: APIError, user: WAContact): void {
     // The upgrade dialog and the email dialog open by themselves.
     if (error.code === 'SEAT_LIMIT_REACHED' || error.code === 'EMAIL_VERIFICATION_REQUIRED') return;
     const noticeKey = seatRefusalKey(error);
     if (noticeKey || error.status === 401 || error.status === 403) {
       // As at the start: this account cannot be used with the open number, or its sign-in is over.
-      authService.logout();
-      window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey: noticeKey ?? 'authSignInToContinue' } }));
+      openSignIn(noticeKey ?? 'authSignInAgain', { account: authService.getAccountName() });
+      void this.giveUpSignIn(user);
     } else {
       // The server may also answer like this to an error of its own, so the person stays signed in.
       error.dispatchErrorEvent();
     }
+  }
+
+  /**
+   * The person or the server said no to a new sign-in, or another tab ended it: the former account of the number goes
+   * on as after a start, also in a panel where somebody signed in meanwhile. Without one the panel is signed out.
+   */
+  giveUpSignIn(currentUser: { id: string }, locale?: string): Promise<void> {
+    const run = this.returnToFormerAccount(currentUser, locale)
+      .catch(error => debugLogger.warn('AppStartupManager: Going back to the former account failed:', error));
+    this.givingUp = run;
+    return run;
+  }
+
+  private async returnToFormerAccount(currentUser: { id: string }, locale?: string): Promise<void> {
+    if (!authService.returnToFormerSession()) {
+      authService.logout({ refused: true });
+      // A start that was still connecting it goes on as a visitor.
+      this.updateState({ authStatus: 'offline' });
+      return;
+    }
+    const startup = this.startupGeneration;
+    // It may be connecting right now, and belongs to the sign-in that has ended.
+    this.stopNetworkRecovery?.();
+    this.askedGeneration = undefined;
+    this.pendingSeat = undefined;
+    this.sessionChangedSinceStartup = false;
+    this.updateState({ authStatus: 'offline' });
+    this.stopSync();
+    await this.handleAuthentication(currentUser, locale, undefined, true);
+    if (this.choosingAccount || startup !== this.startupGeneration) return;
+    if (this.state.authStatus === 'offline') this.startNetworkRecoveryMonitoring();
+    else if (this.state.authStatus === 'online') await this.continueOnline();
   }
 
   isWaitingForSeat(): boolean {
@@ -438,6 +500,10 @@ class AppStartupManager {
       }
     };
     this.addStartupWindowListener('auth:session-changed', onSessionChanged);
+    this.addStartupWindowListener(SIGN_IN_LOST_EVENT, () => {
+      const number = getOpenNumber();
+      if (number) void this.giveUpSignIn({ id: number });
+    });
   }
 
   // Set once the user signs in or out in this panel after startup.
@@ -1089,6 +1155,7 @@ class AppStartupManager {
 
   private startNetworkRecoveryMonitoring(): void {
     if (typeof window === 'undefined') return;
+    this.stopNetworkRecovery?.();
     let running = false;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -1129,10 +1196,11 @@ class AppStartupManager {
     if (needsRetry()) timer = setTimeout(recover, 30_000);
     this.addStartupWindowListener('auth:network-recovered', recover);
     this.addStartupWindowListener('online', recover);
-    this.startupCleanupTasks.push(() => {
+    this.stopNetworkRecovery = () => {
       stopped = true;
       clearTimeout(timer);
-    });
+    };
+    this.startupCleanupTasks.push(this.stopNetworkRecovery);
   }
 
   /**
@@ -1242,7 +1310,10 @@ class AppStartupManager {
 
     try {
       const currentUser = await whatsappService.getCurrentUser(false);
-      if (currentUser) {
+      // The former account may be connecting just now. If that fails, it is tried again by itself.
+      await this.givingUp;
+      const goesOnAlready = this.state.authStatus !== 'offline' || this.sessionChangedSinceStartup || this.isWaitingForSeat() || this.pendingSeat;
+      if (currentUser && !goesOnAlready) {
         // 重新尝试认证 - Auth is always allowed
         await this.handleAuthentication(currentUser);
 

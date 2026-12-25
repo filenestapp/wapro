@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { X, Sparkles, Loader2, AlertCircle, Info } from 'lucide-react';
 import { useTranslation } from '../../hooks/useTranslation';
-import { GoogleAccountMismatchError, authService } from '../../services/authService';
+import { GoogleAccountMismatchError, StaleSignInError, authService } from '../../services/authService';
 import { billingService, getCachedSubscriptionSnapshot, hasPaidPlan, isOnTrial, rereadPlan } from '../../services/billingService';
 import { openPaymentPage } from './paymentPage';
 import {
@@ -24,8 +24,9 @@ import {
   CodeInput, EMAIL_PATTERN, INPUT_CLASS, LABEL_CLASS, SignUpCodeStep, forgetSignUpCode, requestSignUpCode,
 } from './emailCode';
 import SignUpPlan from './SignUpPlan';
+import { NUMBER_KNOWN_EVENT, getOpenNumber } from '../../services/auth/sessionStore';
 import { appStartupManager } from '../../services/appStartupManager';
-import { isSeatRefusalKey, seatQuestion, seatRefusalKey } from '../../services/auth/seatRefusal';
+import { isRefusalKey, seatQuestion, seatRefusalKey } from '../../services/auth/seatRefusal';
 
 const CODE_PATTERN = /^\d{6}$/;
 
@@ -79,13 +80,19 @@ const AuthModal = () => {
   const finishing = finishStep !== null;
   const [bindingRetry, setBindingRetry] = useState(null);
   const bindingRef = useRef(false);
+  // The sign-in is saved for this WhatsApp number, so signing in waits until it is known.
+  const [number, setNumber] = useState(getOpenNumber);
+  useEffect(() => {
+    const update = () => setNumber(getOpenNumber());
+    update();
+    window.addEventListener(NUMBER_KNOWN_EVENT, update);
+    return () => window.removeEventListener(NUMBER_KNOWN_EVENT, update);
+  }, []);
   // Signed in, but the open number would take one more seat: the question, with the session it belongs to.
   const [seatAsked, setSeatAsked] = useState(null);
   const seatAskedRef = useRef(null);
   seatAskedRef.current = seatAsked;
   const seatQuestionRef = useRef(null);
-  // The number could not be read, so nothing was tried.
-  const [bindingFailed, setBindingFailed] = useState(false);
   // The question that was answered with yes. A repeated request does not ask again.
   const seatConfirmedRef = useRef(null);
   // Signed in, but the chosen payment page is not needed: { key, params } tells why.
@@ -142,7 +149,6 @@ const AuthModal = () => {
     setFieldError(null);
     setBindingRetry(null);
     setSeatAsked(null);
-    setBindingFailed(false);
     seatConfirmedRef.current = null;
     setNoPayment(null);
     setFinishStep(null);
@@ -159,11 +165,11 @@ const AuthModal = () => {
     setCodeError('');
   };
 
-  const dropSeatNotice = () => setNotice((previous) => (isSeatRefusalKey(previous?.key) ? null : previous));
+  const dropRefusalNotice = () => setNotice((previous) => (isRefusalKey(previous?.key) ? null : previous));
 
   const switchMode = (next) => {
     attemptRef.current += 1;
-    dropSeatNotice();
+    dropRefusalNotice();
     setMode(next);
     resetFields();
   };
@@ -174,7 +180,7 @@ const AuthModal = () => {
       const detail = event?.detail || {};
       const asked = seatAskedRef.current;
       // The question stays until it is answered, unless it is asked again or its session is gone.
-      if (asked && !detail.seatQuestion && !isSeatRefusalKey(detail.noticeKey) && authService.getSessionGeneration() === asked.generation) return;
+      if (asked && !detail.seatQuestion && !isRefusalKey(detail.noticeKey) && authService.getSessionGeneration() === asked.generation) return;
       // Opening again replaces any sign-in still waiting for the browser.
       if (googleBusyRef.current) cancelGoogleCredentialRequest();
       attemptRef.current += 1;
@@ -212,18 +218,29 @@ const AuthModal = () => {
     attemptRef.current += 1;
     // Without a yes the account is not used with this number.
     const asked = seatAskedRef.current;
-    if (asked && authService.getSessionGeneration() === asked.generation) authService.logout();
+    if (asked && authService.getSessionGeneration() === asked.generation) void appStartupManager.giveUpSignIn({ id: asked.externalId }, currentLanguage);
+    // Without the dialog nobody would try again.
+    else appStartupManager.keepConnecting();
     if (googleBusyRef.current) cancelGoogleCredentialRequest();
     setSubmitting(false);
     googleBusyRef.current = false;
     setGoogleBusy(false);
     resetFields();
     setIsOpen(false);
-    // Without the dialog nobody would try again.
-    appStartupManager.keepConnecting();
     const signedIn = noPayment && authService.isAuthenticated();
     window.dispatchEvent(new Event(signedIn ? 'auth:dialog-signed-in' : 'auth:dialog-dismissed'));
   };
+
+  // The question and the retry belong to one sign-in. They end with it, also when another tab ended it.
+  const askedFor = seatAsked?.generation ?? bindingRetry;
+  useEffect(() => {
+    if (askedFor === null) return undefined;
+    const onSessionChanged = () => {
+      if (!bindingRef.current && authService.getSessionGeneration() !== askedFor) close();
+    };
+    window.addEventListener('auth:session-changed', onSessionChanged);
+    return () => window.removeEventListener('auth:session-changed', onSessionChanged);
+  }, [askedFor]);
 
   // Escape closes; Tab stays inside the dialog.
   useEffect(() => {
@@ -328,49 +345,54 @@ const AuthModal = () => {
     if (!isCurrent()) return;
     // The credentials are installed. Keep this attempt current until seat binding settles.
     bindingRef.current = true;
-    setBindingFailed(false);
     setFinishStep('binding');
     const installedGeneration = authService.getSessionGeneration();
     const sessionCurrent = (generation) => isCurrent() && authService.getSessionGeneration() === generation;
     try {
-      const activeWaUser = await resolveActiveWhatsAppUser();
+      const openNumber = getOpenNumber();
+      const found = await resolveActiveWhatsAppUser();
       if (!sessionCurrent(installedGeneration)) return;
-      if ((bindingRetry !== null || seatAsked) && !activeWaUser?.id) {
-        setBindingFailed(true);
-        return;
-      }
-      if (activeWaUser?.id) {
-        const confirmed = seatConfirmedRef.current;
-        try {
-          await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', {
-            isCurrent: () => sessionCurrent(installedGeneration),
-            confirmNewSeat: confirmed?.generation === installedGeneration && confirmed.externalId === activeWaUser.id,
-          });
-        } catch (bindErr) {
-          if (!sessionCurrent(installedGeneration)) return;
-          const question = seatQuestion(bindErr, activeWaUser);
-          if (question) {
-            resetCredentials();
-            setSeatAsked({ ...question, generation: installedGeneration });
-          } else if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
-            seatAskedRef.current = null;
-            close();
-          } else if (seatRefusalKey(bindErr)) {
-            // As at the next start: this account cannot be used with the open number.
-            authService.logout();
-            setMode('login');
-            resetFields();
-            setNotice(null);
-            setErrorMsg(t(seatRefusalKey(bindErr)));
-          } else {
-            setSeatAsked(null);
-            setBindingRetry(installedGeneration);
-            resetCredentials();
-          }
+      // The name and the picture may come later. The number is enough to connect the account.
+      const activeWaUser = found?.id === openNumber ? found : { id: openNumber };
+      const confirmed = seatConfirmedRef.current;
+      try {
+        await authService.bindWhatsApp(activeWaUser, currentLanguage || 'en', {
+          isCurrent: () => sessionCurrent(installedGeneration),
+          confirmNewSeat: confirmed?.generation === installedGeneration,
+        });
+      } catch (bindErr) {
+        if (!sessionCurrent(installedGeneration)) {
+          // Another tab ended this sign-in.
+          if (isCurrent()) close();
           return;
         }
-      } else {
-        appStartupManager.keepConnecting();
+        const question = seatQuestion(bindErr, activeWaUser);
+        if (question) {
+          resetCredentials();
+          setSeatAsked({ ...question, generation: installedGeneration });
+        } else if (bindErr?.code === 'SEAT_LIMIT_REACHED') {
+          seatAskedRef.current = null;
+          close();
+        } else if (bindErr instanceof StaleSignInError) {
+          // As above, before the browser has told this tab.
+          seatAskedRef.current = null;
+          void appStartupManager.giveUpSignIn(activeWaUser, currentLanguage);
+          close();
+        } else if (seatRefusalKey(bindErr) || bindErr?.status === 401) {
+          // As at the next start: this account cannot be used with the open number, or its sign-in is over.
+          const message = t(seatRefusalKey(bindErr) || 'authSignInAgain', { account: authService.getAccountName() });
+          // Not awaited: if the former account cannot be connected either, its notice comes later.
+          void appStartupManager.giveUpSignIn(activeWaUser, currentLanguage);
+          setMode('login');
+          resetFields();
+          setNotice(null);
+          setErrorMsg(message);
+        } else {
+          setSeatAsked(null);
+          setBindingRetry(installedGeneration);
+          resetCredentials();
+        }
+        return;
       }
     } finally {
       bindingRef.current = false;
@@ -466,7 +488,7 @@ const AuthModal = () => {
   };
 
   const beginAttempt = () => {
-    dropSeatNotice();
+    dropRefusalNotice();
     attemptRef.current += 1;
     const attempt = attemptRef.current;
     return () => attempt === attemptRef.current;
@@ -524,7 +546,7 @@ const AuthModal = () => {
   const handleSubmit = async (event) => {
     event.preventDefault();
     // A new code is on its way: the one typed may be about to stop working.
-    if (codeSending) return;
+    if (codeSending || (mode === 'login' && !number)) return;
     setErrorMsg('');
     setCodeError('');
     setFieldError(null);
@@ -573,7 +595,7 @@ const AuthModal = () => {
 
   // Second step of sign-up: the account is created with the code.
   const submitSignUpCode = async (value) => {
-    if (busy || codeSending) return;
+    if (busy || codeSending || !number) return;
     setErrorMsg('');
     setCodeError('');
     if (!CODE_PATTERN.test(value)) {
@@ -665,7 +687,7 @@ const AuthModal = () => {
 
   // "Continue with Google".
   const startGoogle = async () => {
-    if (googleBusyRef.current) return;
+    if (googleBusyRef.current || !number) return;
     const isCurrent = beginAttempt();
     setErrorMsg('');
     setFieldError(null);
@@ -706,7 +728,7 @@ const AuthModal = () => {
 
   const submitGoogleVerify = async (event) => {
     event.preventDefault();
-    if (codeSending) return;
+    if (codeSending || !number) return;
     setErrorMsg('');
     setFieldError(null);
     setCodeError('');
@@ -783,8 +805,9 @@ const AuthModal = () => {
             {seatAsked.seatLimit !== undefined && (
               <p>{t('authSeatsInUse', { used: seatAsked.seatsUsed, limit: seatAsked.seatLimit })}</p>
             )}
-            <p className="text-xs text-gray-500 dark:text-gray-400">{t('authSeatCancelHint')}</p>
-            {bindingFailed && <p role="alert" className="text-[#B42318] dark:text-red-300">{t('authWhatsAppBindingFailed')}</p>}
+            {!authService.hasFormerSession() && (
+              <p className="text-xs text-gray-500 dark:text-gray-400">{t('authSeatCancelHint')}</p>
+            )}
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={close} className="btn-secondary">{t('cancel')}</button>
               <button type="button" onClick={useSeat} className="btn-primary">{t('authSeatUse')}</button>
@@ -809,6 +832,11 @@ const AuthModal = () => {
         )}
         {!finishing && bindingRetry === null && !seatAsked && !noPayment && (
         <div className="p-6">
+          {mode !== 'reset' && (
+            <p role="status" className="mb-4 text-xs text-gray-500 dark:text-gray-400">
+              {number ? t('authForNumber', { number: number.split('@')[0] }) : t('authWaitingForNumber')}
+            </p>
+          )}
           {(mode === 'login' || mode === 'register') && (
             <div
               role="radiogroup"
@@ -881,6 +909,7 @@ const AuthModal = () => {
               error={codeError}
               onError={setCodeError}
               busy={busy}
+              waiting={!number}
               locale={locale}
               t={t}
             />
@@ -925,7 +954,7 @@ const AuthModal = () => {
               />
               <button
                 type="submit"
-                disabled={busy || codeSending}
+                disabled={busy || codeSending || !number}
                 className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
               >
                 {busy && <Loader2 size={16} className="animate-spin" />}
@@ -943,7 +972,7 @@ const AuthModal = () => {
                   <button
                     type="button"
                     onClick={startGoogle}
-                    disabled={busy}
+                    disabled={busy || !number}
                     className="w-full inline-flex items-center justify-center gap-2 rounded-xl border border-gray-300 bg-white px-4 py-2.5 text-sm font-semibold text-gray-800 hover:bg-gray-50 disabled:opacity-60 dark:border-gray-600 dark:bg-gray-900 dark:text-gray-100 dark:hover:bg-gray-700"
                   >
                     {googleBusy ? <Loader2 size={16} className="animate-spin" /> : <GoogleMark />}
@@ -1048,7 +1077,7 @@ const AuthModal = () => {
 
                 <button
                   type="submit"
-                  disabled={busy || codeSending}
+                  disabled={busy || codeSending || (mode === 'login' && !number)}
                   className="w-full mt-2 inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
                 >
                   {submitting && <Loader2 size={16} className="animate-spin" />}

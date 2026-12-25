@@ -1,3 +1,4 @@
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -23,6 +24,11 @@ const renderBillingModals = () => render(
 
 const dispatchEvent = (type, detail) => act(() => {
   window.dispatchEvent(new CustomEvent(type, { detail }));
+});
+
+beforeEach(() => {
+  setOpenNumber('6580001111@c.us');
+  vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
 });
 
 describe('AuthModal post-sign-in checkout continuation', () => {

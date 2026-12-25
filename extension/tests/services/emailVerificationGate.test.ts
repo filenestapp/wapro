@@ -1,3 +1,4 @@
+import { saveSession } from '../helpers/session';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
@@ -147,7 +148,7 @@ describe('email verification gate in the extension', () => {
   });
 
   it('keeps a cold refusal through restoration of the same account and a failed refresh', async () => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    saveSession({ user: { id: 41 }, tenant: { id: 7 } });
     const refresh = vi.spyOn(apiClient, 'request').mockRejectedValue(new Error('offline'));
     refuse();
     window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated: true } }));
@@ -161,7 +162,7 @@ describe('email verification gate in the extension', () => {
   });
 
   it('rechecks the restored account if a pre-restoration refresh was already in flight', async () => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    saveSession({ user: { id: 41 }, tenant: { id: 7 } });
     const release: Array<(value: unknown) => void> = [];
     vi.spyOn(apiClient, 'request').mockImplementation(() => new Promise(done => { release.push(done); }) as any);
     refuse();
@@ -192,12 +193,12 @@ describe('email verification gate in the extension', () => {
     ['other user', 42, 7, true],
     ['signed out', 41, 7, false],
   ] as const)('drops the cold marker and in-flight response on %s', async (_, userId, tenantId, isAuthenticated) => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 41 }, tenant: { id: 7 } }));
+    saveSession({ user: { id: 41 }, tenant: { id: 7 } });
     let resolve: (value: unknown) => void = () => {};
     vi.spyOn(apiClient, 'request').mockImplementation(() => new Promise(done => { resolve = done; }) as any);
     refuse();
     await tick();
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: userId }, tenant: { id: tenantId } }));
+    saveSession({ user: { id: userId }, tenant: { id: tenantId } });
     window.dispatchEvent(new CustomEvent('auth:session-changed', { detail: { isAuthenticated } }));
     resolve({ code: 0, data: restricted });
     await tick();
