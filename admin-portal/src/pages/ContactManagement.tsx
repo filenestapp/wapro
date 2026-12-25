@@ -33,10 +33,10 @@ import {
   getTextPreview,
   getUrlFileName,
   getUrlDisplayLabel,
-  messageTypeKind,
   normalizeMessageBody,
   resolveMessageBodyKind,
 } from '../utils/messageBody';
+import { messageDetails, messageTitle, messageTypeKind, readMessageContent } from '../utils/messageContent';
 
 const { TextArea } = Input;
 
@@ -253,6 +253,17 @@ const ContactManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       return (
         <span className="portal-record__text">
           <span>{t(`chat.kind.${messageTypeKind(contact.lastMessageType) || 'other'}`)}</span>
+          {time}
+        </span>
+      );
+    }
+
+    const content = readMessageContent(value);
+    if (content) {
+      const summary = [messageTitle(content, t), messageDetails(content, t, format.dateTime)].filter(Boolean).join(' · ');
+      return (
+        <span className="portal-record__text">
+          <span className="portal-clamp" title={summary}>{summary}</span>
           {time}
         </span>
       );

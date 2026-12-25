@@ -130,25 +130,3 @@ export const resolveMessageBodyKind = async (body?: string | null, signal?: Abor
 
   return cached;
 };
-
-export type MessageKind =
-  | 'text' | 'image' | 'video' | 'audio' | 'document' | 'url' | 'contact' | 'location' | 'deleted' | 'encrypted';
-
-const TYPE_KINDS: Record<string, MessageKind> = {
-  image: 'image',
-  picture: 'image',
-  sticker: 'image',
-  video: 'video',
-  audio: 'audio',
-  ptt: 'audio',
-  document: 'document',
-  pdf: 'document',
-  vcard: 'contact',
-  contacts: 'contact',
-  location: 'location',
-  revoked: 'deleted',
-  ciphertext: 'encrypted',
-};
-
-/** What a WhatsApp message type is shown as. Undefined for text and types without an own name. */
-export const messageTypeKind = (type?: string): MessageKind | undefined => TYPE_KINDS[(type || '').toLowerCase()];

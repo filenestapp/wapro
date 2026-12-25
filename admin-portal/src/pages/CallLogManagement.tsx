@@ -7,6 +7,7 @@ import { useFormat, useT } from '../i18n/useT';
 import RecordList, { type SyncedRecord } from '../components/portal/RecordList';
 import StatusBadge from '../components/portal/StatusBadge';
 import { useRecordList } from '../components/portal/useRecordList';
+import { formatDuration } from '../utils/messageContent';
 
 interface CallLogContact {
   externalId: string;
@@ -43,10 +44,6 @@ const addressOf = (record: CallLog) => record.remote || (record.fromMe ? record.
 const numberOf = (address: string) => address.replace(/@(c\.us|s\.whatsapp\.net)$/, '');
 const phoneOf = (record: CallLog) => contactOf(record)?.phone || numberOf(addressOf(record) || '');
 const nameOf = (record: CallLog) => contactOf(record)?.displayName || phoneOf(record) || record.callId;
-
-const formatDuration = (seconds: number) => (
-  seconds > 0 ? `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}` : '-'
-);
 
 const CallLogManagement: React.FC<{ filterUserId?: string | null }> = ({ filterUserId }) => {
   const t = useT();
