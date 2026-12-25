@@ -400,6 +400,8 @@ async function runLiveLifecycle() {
     planCode: 'business',
     effectivePlanCode: 'business',
     status: 'canceled',
+    seatLimit: 4,
+    aiCreditsLimit: 12000,
     features: PLANS.business.features,
   });
 

@@ -36,7 +36,7 @@ node api-commercial-lifecycle.mjs --dry-run
 
 ### Live Server Run
 
-Start the server with `AUTH_EMAIL_CODE_REQUIRED=false`. The test creates an account and cannot read the emailed code.
+Start the server with `AUTH_EMAIL_CODE_REQUIRED=false`. The test creates an account and cannot read the emailed code. The clocks of the script and the server must agree, because step 6 waits for the end of a paid period of 10 seconds.
 
 ```bash
 API_BASE_URL=http://localhost:8080 \
