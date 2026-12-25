@@ -7,7 +7,7 @@ import { useFormat, useT } from '../i18n/useT';
 import RecordList, { type SyncedRecord } from '../components/portal/RecordList';
 import StatusBadge from '../components/portal/StatusBadge';
 import { useRecordList } from '../components/portal/useRecordList';
-import { formatDuration } from '../utils/messageContent';
+import { callOutcome, formatDuration } from '../utils/messageContent';
 
 interface CallLogContact {
   externalId: string;
@@ -30,12 +30,13 @@ interface CallLog extends SyncedRecord {
   fromContact?: CallLogContact;
 }
 
-// The outcomes that the extension names, in lower case.
 const OUTCOME_TONES: Record<string, React.ComponentProps<typeof StatusBadge>['tone']> = {
   completed: 'success',
   acceptedelsewhere: 'success',
   missed: 'danger',
+  silenced: 'danger',
   rejected: 'warning',
+  rejectedbyother: 'warning',
 };
 
 // For an incoming call, remoteContact is the user of the workspace, never the caller.
@@ -60,8 +61,8 @@ const CallLogManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
   );
 
   const renderOutcome = (record: CallLog) => {
-    const outcome = (record.callOutcome || '').toLowerCase();
-    return outcome in OUTCOME_TONES
+    const outcome = callOutcome(record.callOutcome, record.fromMe);
+    return outcome
       ? <StatusBadge label={t(`calls.outcome.${outcome}`)} tone={OUTCOME_TONES[outcome]} />
       : <StatusBadge label={record.callOutcome || t('calls.outcome.unknown')} />;
   };
@@ -94,18 +95,18 @@ const CallLogManagement: React.FC<{ filterUserId?: string | null }> = ({ filterU
       status={renderOutcome}
       columns={[
         { title: t('calls.direction'), key: 'direction', render: (_, record) => renderDirection(record) },
-        { title: t('calls.duration'), key: 'duration', align: 'right', render: (_, record) => formatDuration(record.callDuration) },
+        { title: t('calls.duration'), key: 'duration', align: 'right', render: (_, record) => formatDuration(record.callDuration) || '-' },
         { title: t('calls.time'), key: 'time', render: (_, record) => format.dateTime(record.timestamp) },
       ]}
       card={(record) => (
         <span className="portal-record__meta">
-          {renderDirection(record)} · {formatDuration(record.callDuration)} · {format.dateTime(record.timestamp)}
+          {renderDirection(record)} · {formatDuration(record.callDuration) || '-'} · {format.dateTime(record.timestamp)}
         </span>
       )}
       details={(record) => [
         { key: 'phone', label: t('common.phone'), children: phoneOf(record) || '-' },
         { key: 'direction', label: t('calls.direction'), children: renderDirection(record) },
-        { key: 'duration', label: t('calls.duration'), children: formatDuration(record.callDuration) },
+        { key: 'duration', label: t('calls.duration'), children: formatDuration(record.callDuration) || '-' },
         { key: 'time', label: t('calls.time'), children: format.dateTime(record.timestamp) },
         ...(record.isCallLink ? [{ key: 'link', label: t('calls.type'), children: <Tag>{t('calls.link')}</Tag> }] : []),
         { key: 'from', label: t('calls.from'), children: <span className="portal-code">{record.from || '-'}</span> },

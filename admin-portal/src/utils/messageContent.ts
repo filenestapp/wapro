@@ -47,6 +47,8 @@ export interface MessageContent {
   kind: MessageKind;
   /** Written by a person, such as the name of an event. Without it the kind is shown. */
   text?: string;
+  /** Of a contact card with one number. */
+  phone?: string;
   /** Unix seconds: the start of an event. */
   startsAt?: number;
   call?: {
@@ -75,10 +77,14 @@ const OUTCOMES = new Map<string, string>([
   ['declined', 'rejected'],
   ['cancelled', 'cancelled'],
   ['canceled', 'cancelled'],
+  ['silenced', 'silenced'],
   ['silencedbydnd', 'silenced'],
   ['silencedunknowncaller', 'silenced'],
   ['failed', 'failed'],
-  ['unavailable', 'failed'],
+  ['unavailable', 'unavailable'],
+  ['busy', 'busy'],
+  ['abandoned', 'abandoned'],
+  ['upcoming', 'upcoming'],
   ['ongoing', 'ongoing'],
   ['ringing', 'ongoing'],
 ]);
@@ -86,6 +92,16 @@ const OUTCOMES = new Map<string, string>([
 // For a call that we made, it was the other side that did not answer.
 const OUTGOING_OUTCOMES = new Map<string, string>([['missed', 'noanswer'], ['rejected', 'rejectedbyother']]);
 
+/** The end of the calls.outcome.* text of a WhatsApp call result. Undefined for a result without a text. */
+export const callOutcome = (value: unknown, fromMe?: boolean): string | undefined => {
+  const outcome = OUTCOMES.get((typeof value === 'string' ? value : '').toLowerCase().replace(/[\s_-]+/g, ''));
+  return (fromMe && outcome && OUTGOING_OUTCOMES.get(outcome)) || outcome;
+};
+
+// The text of these types is what a person wrote or chose, also when it is JSON.
+const TEXT_TYPES = new Set(['chat', 'buttons_response', 'list_response', 'template_button_reply']);
+
+const BASE64_RE = /^[A-Za-z0-9+/]{100,}={0,2}$/;
 const LOOKS_LIKE_JSON_RE = /^(\{\s*["}]|\[\s*[\]{"[])/;
 
 const parseFields = (body: string): Fields | null => {
@@ -101,17 +117,19 @@ const textOf = (value: unknown) => (typeof value === 'string' ? value.trim() : '
 const flagOf = (value: unknown) => (typeof value === 'boolean' ? value : undefined);
 const positive = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined);
 
+/** The text without a picture that WhatsApp puts in its place, such as the map of a location. */
+const writtenText = (value: string) => (BASE64_RE.test(value) || value.startsWith('data:') ? undefined : textOf(value));
+
 /** The extension stores the fields of a call as JSON in the text. Any of them can be missing. */
 const readCall = (fields: Fields, isFromMe?: boolean): MessageContent => {
   const id = textOf(fields.id) || ''; // true_<chat>_<message> for a message of ours
   const fromMe = isFromMe ?? flagOf(fields.fromMe) ?? (/^(true|false)_/.test(id) ? id.startsWith('true_') : undefined);
-  const outcome = OUTCOMES.get((textOf(fields.callOutcome) || '').toLowerCase().replace(/[\s_-]+/g, ''));
   return {
     kind: 'call',
     call: {
       fromMe,
       video: flagOf(fields.isVideoCall),
-      outcome: (fromMe && outcome && OUTGOING_OUTCOMES.get(outcome)) || outcome,
+      outcome: callOutcome(fields.callOutcome, fromMe),
       seconds: positive(fields.callDuration),
       group: id.includes('@g.us') || (Array.isArray(fields.callParticipants) && fields.callParticipants.length > 1),
       link: fields.isCallLink === true,
@@ -127,8 +145,22 @@ const readList = (fields: Fields): MessageContent => (
   { kind: 'list', text: textOf(fields.title) || textOf(fields.description) }
 );
 
-const readContact = (body: string): MessageContent => (
-  { kind: 'contact', text: textOf(/^(?:item\d+\.)?FN[^:\r\n]*:(.*)$/im.exec(body)?.[1]) }
+/** The values of one property of a contact file. A property can have a group and parameters: item1.TEL;type=CELL:+1 */
+const cardValues = (body: string, name: string) => (
+  [...body.matchAll(new RegExp(`^(?:[\\w-]+\\.)?${name}(?:;[^:\\r\\n]*)?:(.*)$`, 'gim'))]
+    .map(match => match[1].replace(/\\([,;\\])/g, '$1').trim())
+    .filter(Boolean)
+);
+
+const readContact = (body: string): MessageContent => {
+  const phones = cardValues(body, 'TEL');
+  return { kind: 'contact', text: cardValues(body, 'FN').join(', ') || undefined, phone: phones.length === 1 ? phones[0] : undefined };
+};
+
+/** Without the type: the extension always stores the ID of the message with a call. */
+const isStoredCall = (fields: Fields) => (
+  /^(true|false)_/.test(textOf(fields.id) || '')
+  && ['callOutcome', 'callDuration', 'isVideoCall', 'callCreator', 'callParticipants'].some(key => key in fields)
 );
 
 /**
@@ -137,13 +169,13 @@ const readContact = (body: string): MessageContent => (
  */
 export const readMessageContent = (body: string, type?: string, isFromMe?: boolean): MessageContent | null => {
   const value = body.trim();
-  if (type?.toLowerCase() === 'chat') return null; // A person can also send JSON.
+  if (type && TEXT_TYPES.has(type.toLowerCase())) return null;
 
   if (!type) {
     if (/^BEGIN:VCARD/i.test(value)) return readContact(value);
     const fields = parseFields(value);
     if (!fields) return null;
-    if (['callOutcome', 'callDuration', 'isVideoCall'].some(key => key in fields)) return readCall(fields, isFromMe);
+    if (isStoredCall(fields)) return readCall(fields, isFromMe);
     if ('eventName' in fields && 'eventStartTime' in fields) return readEvent(fields);
     if ('buttonText' in fields && Array.isArray(fields.sections)) return readList(fields);
     return null;
@@ -155,19 +187,18 @@ export const readMessageContent = (body: string, type?: string, isFromMe?: boole
     case 'call':
       return readCall(parseFields(value) || {}, isFromMe);
     case 'event':
-      return readEvent(parseFields(value) || {});
+      return isData ? readEvent(parseFields(value) || {}) : { kind, text: writtenText(value) };
     case 'list':
-      return isData ? readList(parseFields(value) || {}) : { kind, text: textOf(value) };
+      return isData ? readList(parseFields(value) || {}) : { kind, text: writtenText(value) };
     case 'contact':
-      return /^BEGIN:VCARD/i.test(value) ? readContact(value) : { kind, text: isData ? undefined : textOf(value) };
+      return /^BEGIN:VCARD/i.test(value) ? readContact(value) : { kind, text: writtenText(value) };
     case 'location':
-      // WhatsApp puts a small picture of the map here.
-      return { kind, text: isData || /^\S{100,}$/.test(value) ? undefined : textOf(value) };
     case 'poll':
     case 'product':
     case 'order':
     case 'invite':
-      return { kind, text: isData || /^\S{100,}$/.test(value) ? undefined : textOf(value) };
+      // The extension stores no data for these.
+      return { kind, text: writtenText(value) };
     case 'notice':
     case 'deleted':
     case 'encrypted':
@@ -183,10 +214,16 @@ export const readMessageContent = (body: string, type?: string, isFromMe?: boole
 
 type Translate = (id: string) => string;
 
-/** Minutes and seconds of a call. */
-export const formatDuration = (seconds: number) => (
-  seconds > 0 ? `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}` : '-'
-);
+/** 65 is 1:05 and 3725 is 1:02:05. Empty for less than a second. */
+export const formatDuration = (seconds?: number): string => {
+  const total = Math.floor(positive(seconds) ?? 0);
+  if (total === 0) return '';
+  const pad = (value: number) => String(value).padStart(2, '0');
+  const minutes = Math.floor(total / 60);
+  return minutes < 60
+    ? `${minutes}:${pad(total % 60)}`
+    : `${Math.floor(minutes / 60)}:${pad(minutes % 60)}:${pad(total % 60)}`;
+};
 
 export const messageTitle = ({ kind, text, call }: MessageContent, t: Translate): string => {
   if (text) return text;
@@ -197,16 +234,17 @@ export const messageTitle = ({ kind, text, call }: MessageContent, t: Translate)
 
 /** The second line, such as "Answered · 0:27". Empty when there is nothing more to say. */
 export const messageDetails = (
-  { kind, text, startsAt, call }: MessageContent,
+  { kind, text, phone, startsAt, call }: MessageContent,
   t: Translate,
   dateTime: (value: string) => string,
 ): string => [
   // The name of an event or a contact alone does not say what it is.
   text && ['event', 'list', 'contact', 'poll', 'product', 'order', 'invite'].includes(kind) && t(`chat.kind.${kind}`),
+  phone,
   // Older records can have milliseconds.
   startsAt && startsAt < 1e14 && dateTime(new Date(startsAt < 1e12 ? startsAt * 1000 : startsAt).toISOString()),
   call?.outcome && t(`calls.outcome.${call.outcome}`),
-  call?.seconds && formatDuration(call.seconds),
+  formatDuration(call?.seconds),
   call?.group && t('chat.call.group'),
   call?.link && t('calls.link'),
 ].filter(Boolean).join(' · ');
@@ -215,3 +253,6 @@ export const messageDetails = (
 export const isMissedCall = ({ call }: MessageContent) => (
   call?.fromMe !== true && (call?.outcome === 'missed' || call?.outcome === 'silenced')
 );
+
+/** What a person wrote to a file whose address is missing. Empty when there is only a picture or an address. */
+export const captionOf = (body: string): string => (/^https?:\/\/\S+$/i.test(body.trim()) ? '' : writtenText(body.trim()) || '');

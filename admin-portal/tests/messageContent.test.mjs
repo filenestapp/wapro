@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { isMissedCall, messageDetails, messageTitle, readMessageContent } from '../src/utils/messageContent.ts';
+import { callOutcome, captionOf, formatDuration, isMissedCall, messageDetails, messageTitle, readMessageContent } from '../src/utils/messageContent.ts';
 
 const locale = (name) => JSON.parse(readFileSync(new URL(`../src/i18n/locales/${name}.json`, import.meta.url), 'utf8'));
 const texts = { en: locale('en'), zh: locale('zh') };
@@ -60,31 +60,68 @@ test('a call with missing or broken fields still has a text', () => {
 test('without a type, as in the list of contacts, the data is recognized', () => {
   assert.equal(show(readMessageContent(call())), 'Incoming voice call | Answered · 0:27');
   assert.equal(show(readMessageContent(call({ fromMe: undefined, id: 'true_1@lid_A' }))), 'Outgoing voice call | Answered · 0:27');
-  assert.equal(show(readMessageContent('{"callDuration":5}')), 'Call | 0:05');
+  for (const outcome of ['Busy', 'Abandoned', 'Upcoming', 'Silenced']) {
+    assert.match(show(readMessageContent(call({ callOutcome: outcome })), 'zh'), /^语音来电 \| [^·]+ · 0:27$/, outcome);
+  }
   assert.equal(show(readMessageContent('BEGIN:VCARD\r\nVERSION:3.0\r\nFN:Test Person\r\nEND:VCARD')), 'Test Person | Contact');
+});
+
+test('a contact card shows every name, and the number of one contact', () => {
+  const card = (name, phone) => `BEGIN:VCARD\nVERSION:3.0\nN:;${name};;;\nFN:${name}\nitem1.TEL;waid=1:${phone}\nEND:VCARD`;
+  assert.equal(show(readMessageContent(card('A\\, B', '+1 000'), 'vcard', false)), 'A, B | Contact · +1 000');
+  assert.equal(show(readMessageContent(`${card('One', '+1')}\n${card('Two', '+2')}`, 'multi_vcard', false)), 'One, Two | Contact');
+});
+
+test('the results of the extension have a text on both pages', () => {
+  // The names of extension/src/pages/CallLogs/utils/callFormat.ts.
+  const names = ['missed', 'completed', 'rejected', 'acceptedelsewhere', 'connected', 'accepted', 'canceled', 'cancelled', 'failed',
+    'unavailable', 'busy', 'abandoned', 'ongoing', 'upcoming', 'silenced', 'silencedbydnd', 'silencedunknowncaller'];
+  for (const name of names) {
+    for (const fromMe of [true, false]) {
+      for (const language of ['en', 'zh']) assert.ok(texts[language][`calls.outcome.${callOutcome(name, fromMe)}`], `${name} ${language}`);
+    }
+  }
+  assert.equal(callOutcome('constructor'), undefined);
+});
+
+test('a duration has hours when needed and is left out below a second', () => {
+  assert.deepEqual([0, 0.4, 5, 65.9, 3725, -1, NaN, undefined].map(formatDuration), ['', '', '0:05', '1:05', '1:02:05', '', '', '']);
+  assert.equal(showCall({ callDuration: 0.4 }), 'Incoming voice call | Answered');
+});
+
+test('a long text without spaces is not taken for a picture', () => {
+  const long = '这是一个很长的问题，'.repeat(20);
+  const thumbnail = `/9j/${'A'.repeat(400)}==`;
+  for (const type of ['poll_creation', 'product', 'order', 'groups_v4_invite', 'location']) {
+    assert.equal(readMessageContent(long, type, false).text, long, type);
+    assert.equal(readMessageContent('{"size":1}', type, false).text, '{"size":1}', type);
+    assert.equal(readMessageContent(thumbnail, type, false).text, undefined, type);
+  }
+  assert.equal(captionOf(long), long);
+  for (const body of ['', thumbnail, 'data:video/mp4;base64,AAAA', 'https://example.com/a.mp4']) assert.equal(captionOf(body), '');
 });
 
 test('what a person wrote stays as it is', () => {
   assert.equal(readMessageContent(call(), 'chat', false), null);
-  for (const body of ['Hello', '', '{"a":1}', '{not json}', '[1]', 'null']) {
+  for (const body of ['Hello', '', '{"a":1}', '{not json}', '[1]', 'null', '{"callDuration":5}', '{"id":7,"callOutcome":"Missed","isVideoCall":false}']) {
     assert.equal(readMessageContent(body), null, body);
-    assert.equal(readMessageContent(body, 'chat', false), null, body);
+    for (const type of ['chat', 'buttons_response', 'list_response', 'template_button_reply']) {
+      assert.equal(readMessageContent(body, type, false), null, `${type} ${body}`);
+    }
   }
-  assert.equal(readMessageContent('Yes', 'buttons_response', false), null);
   assert.equal(readMessageContent('https://example.com/a.jpg', 'image', false), null);
 });
 
-test('no other type shows its data', () => {
+test('a type that the extension stores as data, or that is new, never shows it', () => {
   const event = JSON.stringify({ eventName: 'Demo', eventStartTime: 1790000000 });
   assert.equal(show(readMessageContent(event, 'event_creation', false)), `Demo | Event · ${new Date(1790000000000).toISOString()}`);
   assert.equal(show(readMessageContent('{}', 'event_response', false)), 'Event');
   const list = JSON.stringify({ title: '', description: 'Choose one', buttonText: 'Open', sections: [] });
   assert.equal(show(readMessageContent(list, 'list', false)), 'Choose one | List message');
   assert.equal(show(readMessageContent(`/9j/${'A'.repeat(400)}`, 'location', false)), 'Location');
-  assert.equal(show(readMessageContent('BEGIN:VCARD\nitem1.TEL:+1\nEND:VCARD', 'vcard', false)), 'Contact');
+  assert.equal(show(readMessageContent('BEGIN:VCARD\nitem1.TEL:+1\nEND:VCARD', 'vcard', false)), 'Contact | +1');
   assert.equal(show(readMessageContent('', 'poll_creation', false)), 'Poll');
-  const types = ['call_log', 'event_creation', 'event_new', 'list', 'vcard', 'multi_vcard', 'location', 'poll_creation', 'product', 'order',
-    'groups_v4_invite', 'gp2', 'e2e_notification', 'protocol', 'revoked', 'ciphertext', 'interactive', 'something_new', 'constructor'];
+  const types = ['call_log', 'event_creation', 'event_new', 'list', 'gp2', 'e2e_notification', 'protocol', 'revoked', 'ciphertext', 'interactive', 'something_new', 'constructor'];
   for (const language of ['en', 'zh']) {
     for (const type of types) {
       for (const body of ['', '{"secret":1}', '{"secret":', '[{"secret":1}]']) {

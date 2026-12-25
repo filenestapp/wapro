@@ -38,6 +38,7 @@ import {
   resolveMessageBodyKind,
 } from '../utils/messageBody';
 import {
+  captionOf,
   isMissedCall,
   messageDetails,
   messageTitle,
@@ -264,15 +265,21 @@ const ChatView: React.FC = () => {
     return intl.formatDate(date, { year: 'numeric', month: 'short', day: 'numeric' });
   };
 
-  const renderLabel = (kind: MessageKind) => (
-    <span className="portal-chat__label">{KIND_ICONS[kind]} <span>{t(`chat.kind.${kind}`)}</span></span>
+  // The text beside it says the same.
+  const renderIcon = (icon: React.ReactNode) => <span aria-hidden="true">{icon}</span>;
+
+  /** A file without an address: its caption, or what it is. */
+  const renderLabel = (kind: MessageKind, body: string) => (
+    <span className="portal-chat__label">
+      {renderIcon(KIND_ICONS[kind])} <span className="portal-pre">{captionOf(body) || t(`chat.kind.${kind}`)}</span>
+    </span>
   );
 
   const renderContent = (content: MessageContent) => {
     const details = messageDetails(content, t, format.dateTime);
     return (
       <span className={`portal-chat__label${isMissedCall(content) ? ' portal-chat__label--missed' : ''}`}>
-        {content.call?.video ? KIND_ICONS.video : KIND_ICONS[content.kind]}
+        {renderIcon(content.call?.video ? KIND_ICONS.video : KIND_ICONS[content.kind])}
         <span className="portal-record__text">
           <span className="portal-pre">{messageTitle(content, t)}</span>
           {details && <span className="portal-record__meta">{details}</span>}
@@ -289,11 +296,13 @@ const ChatView: React.FC = () => {
     const url = mediaUrlOf(body);
     switch (kind) {
       case 'image':
-        return url ? <Image className="portal-chat__media" src={url} alt={t('chat.kind.image')} /> : renderLabel(kind);
+        return url ? <Image className="portal-chat__media" src={url} alt={t('chat.kind.image')} /> : renderLabel(kind, body);
       case 'video':
-        return url ? <video className="portal-chat__media" src={url} controls preload="metadata" /> : renderLabel(kind);
+        // WhatsApp gives only a small picture of some videos.
+        if (getImageSourceFromBody(body)) return <Image className="portal-chat__media" src={url} alt={t('chat.kind.video')} />;
+        return url ? <video className="portal-chat__media" src={url} controls preload="metadata" /> : renderLabel(kind, body);
       case 'audio':
-        return url ? <audio className="portal-chat__audio" src={url} controls preload="metadata" /> : renderLabel(kind);
+        return url ? <audio className="portal-chat__audio" src={url} controls preload="metadata" /> : renderLabel(kind, body);
       case 'document':
         // A file inside the text cannot be opened as a page.
         return getRenderableBodyUrl(body)
@@ -302,7 +311,7 @@ const ChatView: React.FC = () => {
               {KIND_ICONS.document} <span>{getUrlFileName(body)}</span>
             </a>
           )
-          : renderLabel(kind);
+          : renderLabel(kind, body);
       case 'url':
         return (
           <a className="portal-chat__label" href={getRenderableBodyUrl(body) || body} target="_blank" rel="noreferrer" title={body}>
@@ -322,7 +331,7 @@ const ChatView: React.FC = () => {
     return (
       <div className="portal-chat__quote">
         <strong>{quoted.isFromMe ? t('chat.me') : isGroup ? numberOf(quoted.from || '') : contactName}</strong>
-        <span>{content ? messageTitle(content, t) : kind === 'text' || kind === 'url' ? quoted.body : t(`chat.kind.${kind}`)}</span>
+        <span>{content ? messageTitle(content, t) : kind === 'text' || kind === 'url' ? quoted.body : captionOf(quoted.body || '') || t(`chat.kind.${kind}`)}</span>
       </div>
     );
   };
