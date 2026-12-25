@@ -176,9 +176,8 @@ export function buildSubscriptionUpdatedEvent({
 }
 
 /**
- * Builds a Stripe `customer.subscription.deleted` event for immediate downgrade to Free.
- * Defaults current_period_end to the past so server/internal/services/billing_service.go
- * resolves effectivePlanCode='free' immediately upon cancellation.
+ * Builds a Stripe `customer.subscription.deleted` event. The server ignores its period: the plan
+ * stays until the end of the last paid period.
  */
 export function buildSubscriptionDeletedEvent({
   tenantId,

@@ -26,7 +26,7 @@ Runs the full commercial API lifecycle against a running `server/` instance:
 3. `POST /api/auth/bind-whatsapp` — verifies seat #1 bind and `402 SEAT_LIMIT_REACHED` on seat #2
 4. `GET /api/billing/subscription`, `GET /api/user/plugins` (`402 UPGRADE_REQUIRED`), and `POST /api/user/ai/normalTranslator` (`X-AI-Credits-Remaining` / `X-AI-Credits-Limit`)
 5. `POST /api/webhooks/stripe` — signed `customer.subscription.updated` (Business upgrade + replay idempotency + seat #2 unlock)
-6. `POST /api/webhooks/stripe` — signed `customer.subscription.deleted` (downgrade to Free + `402 UPGRADE_REQUIRED` on `cloud_sync`)
+6. `POST /api/webhooks/stripe` — signed `customer.subscription.deleted` (Business until the paid period ends, then Free + `402 UPGRADE_REQUIRED` on `cloud_sync`)
 
 ### Offline Dry-Run
 
