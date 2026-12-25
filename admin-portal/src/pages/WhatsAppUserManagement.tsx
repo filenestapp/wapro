@@ -392,6 +392,7 @@ const WhatsAppUserManagement: React.FC = () => {
               />
             </Form.Item>
           )}
+          {moved && formTenant && <Form.Item><Alert type="warning" showIcon message={t('users.move.help')} /></Form.Item>}
           <div className="portal-form-columns">
             <Form.Item name="displayName" label={t('common.name')}>
               <Input />
