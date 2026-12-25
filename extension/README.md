@@ -40,26 +40,20 @@ A powerful Chrome extension that enhances WhatsApp Web with bulk messaging and c
 npm run build
 ```
 
-### Optional local WA-JS build
+### WA-JS bundle
 
-The extension and desktop builds use the checked-in
-`extension/content/wapro.js` bundle by default. To build WA-JS from a local
-source checkout first, set `WA_JS_SOURCE_DIR` to the WA-JS project directory:
+`extension/content/wapro.js` is built from WA-JS. Update it with
+`npm run update:wa-js`, as described in
+[vendor/wa-js/README.md](vendor/wa-js/README.md).
+
+To try a local WA-JS checkout, set `WA_JS_SOURCE_DIR` to its directory:
 
 ```bash
 WA_JS_SOURCE_DIR=/absolute/path/to/wa-js npm run build
 ```
 
-The build runs the requested WA-JS build command and directly copies
-`dist/wppconnect-wa.js` into both the build output and
-`extension/content/wapro.js`. No symbolic link is created or required. If the
-directory is missing or invalid, the build skips WA-JS compilation and falls
-back to the checked-in bundle.
-
-The bundled WA-JS 4.8.2 includes the
-[native composer link-preview fix](https://github.com/wppconnect-team/wa-js/commit/1164e4f).
-When using `WA_JS_SOURCE_DIR`, use a checkout with that fix or its backport so
-the local build does not restore the draft composer override.
+The build then compiles that checkout and uses its bundle in `dist` only. If the
+directory is missing or invalid, the build uses the checked-in bundle.
 
 ## Usage
 

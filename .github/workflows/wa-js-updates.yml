@@ -1,0 +1,49 @@
+name: WA-JS updates
+
+# Opens or refreshes one Issue when WA-JS has code changes that the extension does not bundle yet.
+# It never changes the bundle: CI cannot test WhatsApp Web, so a person runs the update.
+
+'on':
+  schedule:
+    # Mondays, 09:00 Singapore time.
+    - cron: '0 1 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency: wa-js-updates
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: Update the bundled WA-JS
+    steps:
+      - uses: actions/checkout@v6
+      - name: Compare the bundled commit with WA-JS main
+        run: |
+          set -euo pipefail
+          commit="$(jq -r .commit extension/vendor/wa-js/source.json)"
+          version="$(jq -r .version extension/vendor/wa-js/source.json)"
+          gh api "repos/wppconnect-team/wa-js/compare/$commit...main" > compare.json
+          latest="$(gh api repos/wppconnect-team/wa-js/releases/latest --jq .tag_name)"
+          sources="$(jq '[.files[].filename | select(startswith("src/"))] | length' compare.json)"
+          echo "Bundled: $version ($commit). Latest release: $latest. Changed source files: $sources." | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$sources" -gt 0 ]] || exit 0
+
+          {
+            echo "The extension bundles WA-JS $version at \`${commit:0:10}\`. WA-JS main is $(jq .ahead_by compare.json) commits ahead and changes $sources source files. The latest release is $latest."
+            echo
+            echo "[Compare the changes](https://github.com/wppconnect-team/wa-js/compare/$commit...main). To update, run \`npm run update:wa-js\` in \`extension/\` on a task branch and follow \`extension/vendor/wa-js/README.md\`."
+          } > body.md
+          number="$(gh issue list --state open --limit 200 --search "in:title \"$TITLE\"" --json number,title --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")"
+          if [[ -n "$number" ]]; then
+            gh issue edit "$number" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --body-file body.md
+          fi

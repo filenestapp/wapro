@@ -1,0 +1,4 @@
+wapro.js is a build of WA-JS (https://github.com/wppconnect-team/wa-js),
+modified by WAPro. WA-JS is licensed under the Apache License 2.0; see
+wa-js.LICENSE. wppconnect-wa.js.LICENSE.txt lists the notices of the packages
+in the build.

@@ -10,7 +10,7 @@ const bundle = readFileSync(
 const link = { url: 'https://example.com/article' };
 
 // Exercise the vendored Webpack module with stubbed WhatsApp exports and no network.
-const factoryTable = bundle.match(/var __webpack_modules__=(\{.+?\});const __webpack_module_cache__/s)?.[1];
+const factoryTable = bundle.match(/var __webpack_modules__=(\{.+?\})(?:;const |,)__webpack_module_cache__/s)?.[1];
 assert.ok(factoryTable, 'expected the WA-JS Webpack factory table');
 const factories = runInNewContext(`(${factoryTable})`);
 const previewFactory = Object.values(factories).find((factory) =>

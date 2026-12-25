@@ -6,7 +6,6 @@ import { resolve } from 'node:path';
 import {
   resolveLocalWaJsProject,
   resolveWaJsSource,
-  syncFallbackWaJsBundle,
 } from './wa-js-source.mjs';
 
 const isDevelopment = process.argv.includes('--dev');
@@ -53,5 +52,3 @@ if (!existsSync(outputFile)) {
 }
 
 console.info(`Built local WA-JS output at ${outputFile}`);
-syncFallbackWaJsBundle(resolveWaJsSource());
-console.info('Updated the checked-in WA-JS fallback bundle.');

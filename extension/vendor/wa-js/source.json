@@ -1,0 +1,11 @@
+{
+  "repository": "https://github.com/wppconnect-team/wa-js.git",
+  "commit": "e870296ad9d3184e2070aed8b30d66ed5f53fca2",
+  "version": "4.8.6",
+  "sha256": {
+    "bundle": "af6fd2a5c1072934a97c60c1b680027845d247a2531c3ec9d553af49efc663d4",
+    "notices": "e9babf5620b059b7b8bb97c5d556b21d22154bc905ac3d84a8b68d5fe1520bfd",
+    "changes": "67a7fcf12dd91d822bda791e17365d28525bd2f1008d107148223ac9af797738",
+    "license": "dd8188e155a1b5600c909ec40eb22e2b706b8a77111fd2ca56673b22d07e7eae"
+  }
+}

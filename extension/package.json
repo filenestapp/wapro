@@ -40,7 +40,8 @@
     "package:dist": "npm run build:prod && node scripts/create-package.js",
     "package:standalone": "npm run build:prod && node scripts/create-package-standalone.js",
     "package:crx": "npm run build:prod && node scripts/create-crx.js",
-    "test": "vitest run",
+    "update:wa-js": "node scripts/update-wa-js.mjs",
+    "test": "node --test scripts/*.test.mjs && vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage"
   },
