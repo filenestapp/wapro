@@ -4,14 +4,13 @@ import { AVAILABLE_ICONS, getIcon } from '../../../config/iconConfig';
 import ActionSelect from '../../../components/integrations/ActionSelect';
 import { sendsMessages } from '../../../components/integrations/actionInputs';
 import RecipientCount from './RecipientCount';
-import { TRIGGERS, applyTrigger, describeAudience, flowTrigger } from '../utils/flowSentences';
+import { TRIGGERS, applyTrigger, choosesLabels, describeAudience, flowTrigger } from '../utils/flowSentences';
 
 const EMPTY_FILTERS = {
   birthdayFilter: '',
   birthdayDays: 7,
   cedFilter: '',
   cedDays: 30,
-  selectedLabels: [],
   selectedTags: [],
   minAge: '',
   maxAge: '',
@@ -78,22 +77,31 @@ const ChipToggle = ({ on, onClick, children }) => (
 );
 
 /** Who receives a "send a message" flow. */
-const AudienceFields = ({ filters, onChange, countRecipients, labels, tags, t }) => {
+const AudienceFields = ({ filters, onChange, countRecipients, tags, t }) => {
   const f = { ...EMPTY_FILTERS, ...(filters || {}) };
   const set = (patch) => onChange({ ...f, ...patch });
-  const toggle = (key, value) => {
-    const list = f[key] || [];
-    set({ [key]: list.includes(value) ? list.filter((item) => item !== value) : [...list, value] });
-  };
-  const labelName = (id) => labels.find((label) => label.id === id)?.name || id;
-  const everyone = describeAudience(f, t, labelName) === t('fpWhoEveryone');
+  const hasOldLabels = choosesLabels(f);
+  const toggleTag = (tag) => set({
+    selectedTags: f.selectedTags.includes(tag) ? f.selectedTags.filter((item) => item !== tag) : [...f.selectedTags, tag],
+    ...(hasOldLabels && { selectedLabels: undefined, wasByLabel: true }),
+  });
+  const everyone = describeAudience(f, t) === t('fpWhoEveryone');
 
   return (
     <div className="space-y-4 rounded-xl border border-gray-200 p-4 dark:border-gray-700">
-      <p className={`text-sm ${everyone ? 'text-[#B42318] dark:text-red-300' : 'text-[#16132B] dark:text-gray-100'}`}>
-        {everyone ? t('fpEveryoneWarning') : t('fpAudienceNow', { who: describeAudience(f, t, labelName) })}
+      <p className={`text-sm ${everyone || hasOldLabels ? 'text-[#B42318] dark:text-red-300' : 'text-[#16132B] dark:text-gray-100'}`}>
+        {hasOldLabels ? t(tags.length > 0 ? 'fpOldLabels' : 'fpOldLabelsNoTags') : everyone ? t('fpEveryoneWarning') : t('fpAudienceNow', { who: describeAudience(f, t) })}
       </p>
       <RecipientCount filters={filters} countRecipients={countRecipients} t={t} />
+      {hasOldLabels && (
+        <button
+          type="button"
+          onClick={() => set({ selectedLabels: undefined, wasByLabel: undefined })}
+          className="rounded-lg border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 dark:border-gray-600 dark:text-gray-200 dark:hover:bg-gray-700"
+        >
+          {t('fpNotByTag')}
+        </button>
+      )}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label={t('fpBirthday')} htmlFor="fp-birthday">
@@ -122,17 +130,11 @@ const AudienceFields = ({ filters, onChange, countRecipients, labels, tags, t })
         </Field>
       </div>
 
-      {(tags.length > 0 || labels.length > 0) && (
+      {tags.length > 0 && (
         <Field label={t('fpTags')} hint={t('fpTagsHint')}>
           <div className="flex flex-wrap gap-2">
             {tags.map((tag) => (
-              <ChipToggle key={`tag-${tag}`} on={f.selectedTags.includes(tag)} onClick={() => toggle('selectedTags', tag)}>{tag}</ChipToggle>
-            ))}
-            {labels.map((label) => (
-              <ChipToggle key={`label-${label.id}`} on={f.selectedLabels.includes(label.id)} onClick={() => toggle('selectedLabels', label.id)}>
-                <span className="h-2 w-2 rounded-full" style={{ backgroundColor: label.labelColor || '#94a3b8' }} aria-hidden="true" />
-                {label.name || label.id}
-              </ChipToggle>
+              <ChipToggle key={`tag-${tag}`} on={f.selectedTags.includes(tag)} onClick={() => toggleTag(tag)}>{tag}</ChipToggle>
             ))}
           </div>
         </Field>
@@ -162,7 +164,6 @@ const FlowEditor = ({
   workflows,
   countRecipients,
   messageTemplates,
-  labels,
   tags,
   actions,
   actionsProblem,
@@ -203,12 +204,13 @@ const FlowEditor = ({
 
   const changeSchedule = (patch) => change({ schedule: { ...(form.schedule || {}), ...patch } });
 
+  // An older choice by label stays, or coming back to messages would reach everybody.
   const chooseType = (type) => {
     if (type === form.actionType) return;
     if (type === 'webhook' && !integrationsAllowed) return;
     change(type === 'message'
       ? { actionType: 'message', actionId: '', nextWorkflowId: '', contactFilters: form.contactFilters || { ...EMPTY_FILTERS } }
-      : { actionType: 'webhook', messageTemplateId: '', customMessage: '', contactFilters: null });
+      : { actionType: 'webhook', messageTemplateId: '', customMessage: '', contactFilters: choosesLabels(form.contactFilters) || form.contactFilters?.wasByLabel ? form.contactFilters : null });
   };
 
   const otherFlows = useMemo(
@@ -363,7 +365,7 @@ const FlowEditor = ({
                     />
                   )}
                   <Field label={t('fpWho')}>
-                    <AudienceFields filters={form.contactFilters} onChange={(filters) => change({ contactFilters: filters })} countRecipients={countRecipients} labels={labels} tags={tags} t={t} />
+                    <AudienceFields filters={form.contactFilters} onChange={(filters) => change({ contactFilters: filters })} countRecipients={countRecipients} tags={tags} t={t} />
                   </Field>
                 </>
               )}

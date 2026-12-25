@@ -64,7 +64,6 @@ const Workflows = () => {
   const { loading, workflows, loadWorkflows, createWorkflow, updateWorkflow, deleteWorkflow, changePriority, exportWorkflows, importWorkflows } =
     useWorkflows(t, { success, error, warning });
   const [messageTemplates, setMessageTemplates] = useState([]);
-  const [labels, setLabels] = useState([]);
   const [tags, setTags] = useState([]);
   const [view, setView] = useState('list');
   const [search, setSearch] = useState('');
@@ -84,11 +83,10 @@ const Workflows = () => {
       .catch((err) => debugLogger.error('[Flows] Failed to load templates:', err));
     (async () => {
       try {
-        setLabels((await whatsappService.request('GET_ALL_LABELS')) || []);
         await customTagService.migrateFromSettings();
         setTags((await customTagService.list()).map((tag) => tag.name));
       } catch (err) {
-        debugLogger.error('[Flows] Failed to load labels and tags:', err);
+        debugLogger.error('[Flows] Failed to load tags:', err);
       }
     })();
   }, []);
@@ -115,7 +113,6 @@ const Workflows = () => {
     },
     [messageTemplates],
   );
-  const labelName = useCallback((id) => labels.find((label) => label.id === id)?.name || id, [labels]);
   const flowName = useCallback((id) => workflows.find((workflow) => workflow.id === id)?.name || '', [workflows]);
 
   const visible = useMemo(() => {
@@ -310,7 +307,7 @@ const Workflows = () => {
   const renderRows = (list, { builtIn = false } = {}) => (
     <ul className="divide-y divide-gray-100 py-1 dark:divide-gray-700/70">
       {list.map((workflow, index) => {
-        const sentence = builtIn ? null : flowSentence(workflow, t, { templateName, labelName, actionName });
+        const sentence = builtIn ? null : flowSentence(workflow, t, { templateName, actionName });
         return (
           <FlowRow
             key={workflow.id}
@@ -418,7 +415,6 @@ const Workflows = () => {
               actionsProblem={actionsProblem}
               messageTemplates={messageTemplates}
               countRecipients={countRecipients}
-              availableLabels={labels}
               availableCustomTags={tags}
             />
           ) : (
@@ -501,7 +497,6 @@ const Workflows = () => {
               workflows={workflows}
               countRecipients={countRecipients}
               messageTemplates={messageTemplates}
-              labels={labels}
               tags={tags}
               actions={actions}
               actionsProblem={actionsProblem}

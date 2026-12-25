@@ -1,158 +1,116 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect, useMemo, useRef } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { customTagService } from '../../../services/customTagService';
-import { replaceTag } from '../utils/editContact';
 import { errorText } from '../../../utils/failureText';
+import { TagLinkError, tagLinks } from '../../../services/tagLinks';
+import { TAG_LINKS_EVENT } from '../../../services/tagLinks/keys';
+import { sameName } from '../../../services/tagLinks/compare';
+
+const PROBLEM_TEXTS = {
+  notSaved: 'ctTagNotSaved',
+  notReady: 'ctTagLinkNotReady',
+  notEditable: 'ctTagLinkNotEditable',
+  nameTaken: 'ctTagLinkNameTaken',
+  full: 'ctTagLinkFull',
+  refused: 'ctTagLinkRefused',
+};
 
 /**
- * Custom hook for managing custom tags
- * Handles tag CRUD operations, colors, and filtering
+ * The tags and what can be done with them. A tag can also be kept as a label or list in WhatsApp, see tagLinks.
  */
-export const useCustomTags = (setContacts, contactService, showAlert, showConfirm, t) => {
-  const [customTags, setCustomTags] = useState([]);
+export const useCustomTags = (setContacts, showAlert, t) => {
+  const [tags, setTags] = useState([]);
   const [selectedTag, setSelectedTag] = useState(null);
-  const [showTagManager, setShowTagManager] = useState(false);
-  const [showTagSection, setShowTagSection] = useState(true);
   const [loadingTags, setLoadingTags] = useState(false);
-  const [editingTag, setEditingTag] = useState(null);
-  const [tagColors, setTagColors] = useState({});
+  const [links, setLinks] = useState(() => tagLinks.getView());
+
+  const customTags = useMemo(() => tags.map(tag => tag.name), [tags]);
+  const tagColors = useMemo(() => Object.fromEntries(tags.filter(tag => tag.color).map(tag => [tag.name, tag.color])), [tags]);
+
+  const shown = useRef([]);
+  shown.current = tags;
+
+  /** The tags were changed in the background. The filter follows the tag, not its name. */
+  const showTags = useCallback(next => {
+    const present = shown.current;
+    setSelectedTag(selected => {
+      const id = present.find(tag => tag.name === selected)?.id;
+      return id ? next.find(tag => tag.id === id)?.name ?? null : selected;
+    });
+    setTags(next);
+  }, []);
 
   const loadCustomTags = useCallback(async () => {
     try {
       setLoadingTags(true);
       await customTagService.migrateFromSettings();
-      const tags = await customTagService.list();
-      setCustomTags(tags.map(tag => tag.name));
-      const colorMap = await customTagService.getColorMap();
-      setTagColors(colorMap);
+      showTags(await customTagService.list());
     } catch (error) {
       debugLogger.error('Failed to load custom tags:', error);
     } finally {
       setLoadingTags(false);
     }
-  }, []);
+  }, [showTags]);
 
-  const addTag = useCallback(async (tagName) => {
-    if (!tagName || !tagName.trim()) return;
+  useEffect(() => {
+    const update = ({ detail }) => {
+      setLinks(tagLinks.getView());
+      if (detail?.content) customTagService.list().then(showTags, () => {});
+    };
+    window.addEventListener(TAG_LINKS_EVENT, update);
+    return () => window.removeEventListener(TAG_LINKS_EVENT, update);
+  }, [showTags]);
 
+  /** Runs a change and tells the person if it failed. Returns whether it worked. */
+  const attempt = useCallback(async (change, failure) => {
     try {
-      if (!customTags.includes(tagName)) {
-        await customTagService.create({ name: tagName });
-        setCustomTags([...customTags, tagName]);
-      }
+      await change();
+      return true;
     } catch (error) {
-      debugLogger.error('Failed to add tag:', error);
-      showAlert({ title: t('error'), message: errorText(error, t, t('failedToAddTag')), type: 'error' });
+      debugLogger.error('A tag was not changed:', error);
+      const known = error instanceof TagLinkError ? PROBLEM_TEXTS[error.problem] : undefined;
+      showAlert({ title: t('error'), message: known ? t(known) : errorText(error, t, t(failure)), type: 'error' });
+      return false;
     }
-  }, [customTags, showAlert, t]);
+  }, [showAlert, t]);
 
-  const deleteTag = useCallback(async (tagToDelete) => {
-    const confirmed = await showConfirm({
-      title: t('confirmDelete'),
-      message: t('deleteContactConfirmMessage'),
-      type: 'danger',
-      confirmText: t('delete'),
-      cancelText: t('cancel')
-    });
-    if (!confirmed) return;
+  const addTag = useCallback(name => attempt(async () => {
+    const trimmed = name?.trim();
+    if (!trimmed || (await customTagService.list()).some(tag => sameName(tag.name, trimmed))) return;
+    const tag = await customTagService.create({ name: trimmed });
+    setTags(present => [...present, tag]);
+  }, 'failedToAddTag'), [attempt]);
 
-    try {
-      const tag = await customTagService.getByName(tagToDelete);
-      if (!tag) {
-        debugLogger.error('Tag not found in database:', tagToDelete);
-        return;
-      }
+  const renameTag = useCallback((tag, name) => attempt(async () => {
+    const newName = name.trim();
+    if (!newName || newName === tag.name) return;
+    const update = await tagLinks.rename(tag, newName);
+    setTags(present => present.map(other => (other.id === tag.id ? { ...other, name: newName } : other)));
+    setSelectedTag(selected => (selected === tag.name ? newName : selected));
+    setContacts(update);
+  }, 'failedToRenameTag'), [attempt, setContacts]);
 
-      const update = await replaceTag(contactService, tagToDelete);
+  const deleteTag = useCallback((tag, alsoInWhatsApp) => attempt(async () => {
+    const { update, isLabelLeft } = await tagLinks.remove(tag, alsoInWhatsApp);
+    setTags(present => present.filter(other => other.id !== tag.id));
+    setSelectedTag(selected => (selected === tag.name ? null : selected));
+    setContacts(update);
+    if (isLabelLeft) showAlert({ title: t('warning'), message: t('ctLabelLeft'), type: 'warning' });
+  }, 'failedToDeleteTag'), [attempt, setContacts, showAlert, t]);
 
-      await customTagService.delete(tag.id);
-      setCustomTags(customTags.filter(t => t !== tagToDelete));
+  const setTagColor = useCallback((tag, color) => attempt(async () => {
+    await customTagService.setColor(tag.id, color);
+    setTags(present => present.map(other => (other.id === tag.id ? { ...other, color } : other)));
+  }, 'ctTagLinkRefused'), [attempt]);
 
-      const newColors = { ...tagColors };
-      delete newColors[tagToDelete];
-      setTagColors(newColors);
+  const setTagLinked = useCallback((tag, on, isJoined) => attempt(() => tagLinks.setLinked(tag, on, isJoined), 'ctTagLinkRefused'), [attempt]);
 
-      if (selectedTag === tagToDelete) {
-        setSelectedTag(null);
-      }
-
-      setContacts(update);
-    } catch (error) {
-      debugLogger.error('Failed to delete tag:', error);
-      showAlert({ title: t('error'), message: t('failedToDeleteTag'), type: 'error' });
-    }
-  }, [customTags, tagColors, selectedTag, contactService, showAlert, showConfirm, t, setContacts]);
-
-  const renameTag = useCallback(async (oldTag, newTag) => {
-    if (!newTag.trim() || newTag.trim() === oldTag) return;
-
-    try {
-      const tag = await customTagService.getByName(oldTag);
-      if (!tag) {
-        debugLogger.error('Tag not found in database:', oldTag);
-        return;
-      }
-
-      const update = await replaceTag(contactService, oldTag, newTag.trim());
-
-      await customTagService.rename(tag.id, newTag.trim());
-      setCustomTags(customTags.map(t => t === oldTag ? newTag.trim() : t));
-
-      if (tagColors[oldTag]) {
-        const newColors = { ...tagColors };
-        newColors[newTag.trim()] = newColors[oldTag];
-        delete newColors[oldTag];
-        setTagColors(newColors);
-      }
-
-      if (selectedTag === oldTag) {
-        setSelectedTag(newTag.trim());
-      }
-
-      setEditingTag(null);
-      setContacts(update);
-    } catch (error) {
-      debugLogger.error('Failed to rename tag:', error);
-      showAlert({ title: t('error'), message: errorText(error, t, t('failedToRenameTag')), type: 'error' });
-    }
-  }, [customTags, tagColors, selectedTag, contactService, showAlert, t, setContacts]);
-
-  const setTagColor = useCallback(async (tagName, color) => {
-    try {
-      const tag = await customTagService.getByName(tagName);
-      if (!tag) {
-        debugLogger.error('Tag not found in database:', tagName);
-        return;
-      }
-
-      await customTagService.setColor(tag.id, color);
-      setTagColors({
-        ...tagColors,
-        [tagName]: color
-      });
-    } catch (error) {
-      debugLogger.error('Failed to set tag color:', error);
-    }
-  }, [tagColors]);
+  /** People are missing on one side: `true` takes them out on the other one too, `false` puts them back. */
+  const answerRemoval = useCallback((tag, side, ids, isRight) => attempt(
+    () => (isRight ? tagLinks.apply(tag.id, side, ids) : tagLinks.undo(tag.id, side)), 'ctTagLinkRefused'), [attempt]);
 
   return {
-    customTags,
-    selectedTag,
-    setSelectedTag,
-    showTagManager,
-    setShowTagManager,
-    showTagSection,
-    setShowTagSection,
-    loadingTags,
-    editingTag,
-    setEditingTag,
-    tagColors,
-    setTagColors,
-    setCustomTags,
-    loadCustomTags,
-    addTag,
-    deleteTag,
-    renameTag,
-    setTagColor,
+    tags, customTags, tagColors, links, selectedTag, setSelectedTag, loadingTags, loadCustomTags,
+    addTag, renameTag, deleteTag, setTagColor, setTagLinked, answerRemoval,
   };
 };

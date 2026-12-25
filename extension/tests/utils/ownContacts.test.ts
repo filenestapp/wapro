@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DefaultCustomData } from '../../src/utils/functions';
-import { isOwnContact, isOwnRecipient } from '../../src/utils/ownContacts';
+import { isForEverybody, isOwnContact, isOwnRecipient } from '../../src/utils/ownContacts';
 
 const contact = (contactInfo: object = {}, customData: object = {}, id = '1001@lid'): any =>
   ({ id, contactInfo: { id, isMyContact: false, hasChat: false, labels: [], preview: null, ...contactInfo }, customData: { ...DefaultCustomData(), ...customData } });
@@ -40,4 +40,10 @@ describe('isOwnContact', () => {
     expect(isOwnContact(contact(info))).toBe(true);
     expect(isOwnRecipient(contact(info))).toBe(false);
   });
+});
+
+it('a flow that chose customers by a label of WhatsApp is not for everybody', () => {
+  expect(isForEverybody({ selectedTags: [] })).toBe(true);
+  expect(isForEverybody({ selectedLabels: ['1'] })).toBe(false);
+  expect(isForEverybody({ selectedTags: [], wasByLabel: true })).toBe(false);
 });

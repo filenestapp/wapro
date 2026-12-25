@@ -11,7 +11,7 @@ export default {
     selectContactsDesc: 'Seleccione uno o más contactos para el análisis',
     selectByTags: 'Seleccionar por Etiquetas',
     selectByLabels: 'Seleccionar porEtiquetas',
-    customTags: 'Etiquetas Personalizadas',
+    customTags: 'Etiquetas',
     labels: 'Etiquetas',
     filters: 'Filtros',
     clearFilters: 'Limpiar Filtros',

@@ -210,21 +210,13 @@ const BulkMessage = () => {
     groups,
     contactMap,
     availableTags,
-    whatsappLabels,
     loading,
     loadContacts,
     getContactById,
     setContacts
   } = contactsHook;
 
-  const tagsHook = useCustomTags(
-    contacts,
-    setContacts,
-    contactService,
-    showAlert,
-    showConfirm,
-    t
-  );
+  const tagsHook = useCustomTags(setContacts, showAlert, t);
 
   const {
     customTags,
@@ -1688,7 +1680,6 @@ const BulkMessage = () => {
             setSelectedContacts={setSelectedContacts}
             savedTags={customTags}
             availableTags={availableTags}
-            whatsappLabels={whatsappLabels}
             tagColors={tagColors}
             activeTab={activeTab}
             onTabChange={setActiveTab}

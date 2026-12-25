@@ -49,7 +49,7 @@ const { outputFiles } = await build({
     const close = () => window.events.push('close');
     function View({mode}) {
       const { t } = useTranslation();
-      if (mode === 'contact') return <ContactModal contacts={[]} customTags={[]} whatsappLabels={[]} onClose={close}/>;
+      if (mode === 'contact') return <ContactModal contacts={[]} customTags={[]} onClose={close}/>;
       if (mode === 'template') return <TemplateEditorModal t={t} isOpen onClose={close} categories={[]} workflows={[]}
         placeholders={[]} formData={{messageType: 'text', name: 'Sample', content:'draft', category:'', workflowId:''}}/>;
       // This branch has no widget in MessageEditor. Exercise it in the same clipped form as the real editor.

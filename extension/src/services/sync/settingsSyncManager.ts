@@ -5,6 +5,7 @@ import { debugLogger } from '../../utils/debug';
 import { remoteDataProvider } from '../dataProviders/remoteProvider';
 import type { ModuleSyncResult } from '../appStartupManager';
 import { watchDeletions } from './deletedHere';
+import { STATE_PREFIX } from '../tagLinks/keys';
 import { DATABASE_OWNER_KEY, LAST_ACCOUNT_KEY, LEFT_AT_KEY, STARTED_EMPTY_KEY } from '../account';
 
 export interface SettingsSyncResult extends ModuleSyncResult {
@@ -62,7 +63,7 @@ const BOOTSTRAP_DEFAULTS = new Map<string, unknown>([
 ]);
 
 function isSyncableSetting(setting: Pick<DbSetting, 'key'>): boolean {
-  return !LOCAL_ONLY_SETTING_KEYS.has(setting.key);
+  return !LOCAL_ONLY_SETTING_KEYS.has(setting.key) && !setting.key.startsWith(STATE_PREFIX);
 }
 
 function getTimestamp(setting: Pick<DbSetting, 'updatedAt'>): number | null {
@@ -77,8 +78,12 @@ function getTimestamp(setting: Pick<DbSetting, 'updatedAt'>): number | null {
   return Number.isFinite(timestamp) ? timestamp : null;
 }
 
+/** The order of the keys does not count: the database of the server keeps them in its own. */
 function valuesEqual(left: unknown, right: unknown): boolean {
-  return JSON.stringify(left) === JSON.stringify(right);
+  const sorted = (_key: string, value: unknown) => (value && typeof value === 'object' && !Array.isArray(value)
+    ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => (a < b ? -1 : 1)))
+    : value);
+  return JSON.stringify(left, sorted) === JSON.stringify(right, sorted);
 }
 
 function isBootstrapDefault(setting: DbSetting): boolean {

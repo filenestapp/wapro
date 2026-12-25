@@ -1370,40 +1370,6 @@ class WhatsAppService {
         break;
       }
 
-      case 'UPDATE_LABEL_EVENT': {
-        try {
-          const { chat, ids, labels, type } = message.payload || {};
-          debugLogger.log('Received UPDATE_LABEL_EVENT:', { chat, ids, labels, type });
-
-          if (!ids || !Array.isArray(ids) || ids.length === 0) {
-            debugLogger.warn('UPDATE_LABEL_EVENT missing valid ids array');
-            break;
-          }
-          if (chat) {
-            // Remove device identifier from contactId if present
-            let contactId = chat.id;
-            const cleanContactId = contactId.replace(/:\d+@/, '@');
-            if (cleanContactId !== contactId) {
-              debugLogger.log('UPDATE_LABEL_EVENT: Cleaned contactId from', contactId, 'to', cleanContactId);
-              contactId = cleanContactId;
-            }
-
-            const existContact = await contactService.get(contactId);
-            if (existContact) {
-              await contactService.update(contactId, {}, chat);
-            } else {
-              await contactService.create({
-                id: contactId,
-                contactInfo: chat,
-                customData: DefaultCustomData()
-              });
-            }
-          }
-        } catch (error) {
-          debugLogger.error('Failed to handle UPDATE_LABEL_EVENT:', error);
-        }
-        break;
-      }
 
       case 'PRESENCE_CHANGE_EVENT': {
         const id = message.payload?.id?._serialized;

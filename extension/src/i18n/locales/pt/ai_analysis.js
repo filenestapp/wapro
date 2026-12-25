@@ -11,7 +11,7 @@ export default {
     selectContactsDesc: 'Selecione um ou mais contatos para análise',
     selectByTags: 'Selecionar por Tags',
     selectByLabels: 'Selecionar por Rótulos',
-    customTags: 'Tags Personalizadas',
+    customTags: 'Tags',
     labels: 'Rótulos',
     filters: 'Filtros',
     clearFilters: 'Limpar Filtros',

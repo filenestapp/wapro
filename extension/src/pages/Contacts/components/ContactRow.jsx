@@ -1,7 +1,7 @@
 import React from 'react';
 import { Edit, MessageCircle, Phone, Pin, Trash2 } from 'lucide-react';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
-import { avatarTone, contactLabels, initialOf } from '../contactsModel';
+import { avatarTone, initialOf } from '../contactsModel';
 import TagChip from './TagChip';
 
 const MAX_CHIPS = 3;
@@ -26,28 +26,15 @@ const QuickAction = ({ icon: Icon, label, onClick, danger }) => (
   </button>
 );
 
-/** A WhatsApp label: a dot in the label's colour followed by its name. */
-const LabelChip = ({ label }) => (
-  <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-gray-200 px-2 text-xs leading-5 text-gray-700 dark:border-gray-600 dark:text-gray-200">
-    <span
-      className="h-2 w-2 flex-none rounded-full bg-gray-400"
-      style={label.colorHex ? { backgroundColor: label.colorHex } : undefined}
-      aria-hidden="true"
-    />
-    <span className="truncate">{label.name}</span>
-  </span>
-);
-
 /**
- * One contact card in the grid: checkbox, avatar, name, phone, custom tags and
- * WhatsApp labels. Clicking the card opens its details; hover shows quick actions.
+ * One contact card in the grid: checkbox, avatar, name, phone and
+ * tags. Clicking the card opens its details; hover shows quick actions.
  */
 const ContactRow = ({
   contact,
   active,
   selected,
   tagColors,
-  labelsById,
   onOpen,
   onToggleSelect,
   onOpenChat,
@@ -59,7 +46,6 @@ const ContactRow = ({
   const name = GetDisplayNameFromContact(contact.contactInfo, contact.id?.split('@')[0]);
   const phone = contact.contactInfo?.formattedPhone || contact.contactInfo?.phone || '';
   const tags = contact.customData?.customTags || [];
-  const labels = contactLabels(contact, labelsById);
   const picture = contact.customData?.profilePicThumb;
   const hasActions = onOpenChat || onViewCalls || onEdit || onDelete;
 
@@ -123,14 +109,8 @@ const ContactRow = ({
           </div>
         )}
 
-        {(tags.length > 0 || labels.length > 0) && (
+        {tags.length > 0 && (
           <div className="flex min-w-0 flex-wrap items-center gap-1">
-            {labels.slice(0, MAX_CHIPS).map((label) => (
-              <LabelChip key={`label-${label.id}`} label={label} />
-            ))}
-            {labels.length > MAX_CHIPS && (
-              <span className="text-xs text-gray-400">+{labels.length - MAX_CHIPS}</span>
-            )}
             {tags.slice(0, MAX_CHIPS).map((tag) => (
               <TagChip key={`tag-${tag}`} tag={tag} color={tagColors?.[tag]} />
             ))}

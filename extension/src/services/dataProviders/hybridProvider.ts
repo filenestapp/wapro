@@ -13,7 +13,7 @@ import { todoSyncManager } from '../sync/todoSyncManager';
 import { changingAccount, currentAccount } from '../currentAccount';
 import { getCurrentDatabase } from '../../utils/database';
 import { personFields } from '../../utils/database/hooks';
-import { changeStarts, changeWaits, deletionStarts, noteDeletedHere, watchDeletion } from '../sync/deletedHere';
+import { BEHIND_OLDER, changeStarts, changeWaits, deletionStarts, noteDeletedHere, watchDeletion } from '../sync/deletedHere';
 import { noteDeletion, ownerOf } from '../sync/todoSyncState';
 import { contactSyncManager } from '../sync/contactSyncManager';
 import type { ContactUpdateOptions } from './types';
@@ -180,7 +180,7 @@ export class HybridDataProvider implements DataProvider {
         return;
       }
       if (behindOlder) {
-        await wait('An older change is waiting');
+        await wait(BEHIND_OLDER);
         void syncQueue.processQueue(true);
         return;
       }

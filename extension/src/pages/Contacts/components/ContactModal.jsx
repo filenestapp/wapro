@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { Upload } from 'lucide-react';
 import { useTranslation } from '../../../hooks/useTranslation';
@@ -15,23 +15,19 @@ import { errorText } from '../../../utils/failureText';
  *
  * @param {Object} contact - Contact object to edit (null for new contact)
  * @param {Array} customTags - Available custom tags
- * @param {Array} whatsappLabels - Available WhatsApp labels
  * @param {Object} contactService - Contact service for API calls
  * @param {Function} showAlert - Alert notification function
  * @param {Function} onClose - Handler for closing modal
  * @param {Function} onSave - Handler for save success
- * @param {Function} onAssignLabels - Handler for assigning WhatsApp labels
  * @param {Function} onAddTag - Handler for adding new custom tag to global list
  */
 const ContactModal = ({
   contact,
   customTags,
-  whatsappLabels,
   contactService,
   showAlert,
   onClose,
   onSave,
-  onAssignLabels,
   onAddTag
 }) => {
   const { t } = useTranslation();
@@ -43,19 +39,17 @@ const ContactModal = ({
     // For editing - customData fields
     email: contact?.customData?.email || '',
     linkId: contact?.customData?.linkId || '',
-    customTags: contact?.customData?.customTags ? contact.customData.customTags.join(', ') : '',
+    customTags: contact?.customData?.customTags || [],
     notes: contact?.customData?.notes || '',
     language: contact?.customData?.language || '',
     functions: contact?.customData?.functions || [],
     birthday: contact?.customData?.birthday || ''
   });
 
-  const [selectedWhatsappLabels, setSelectedWhatsappLabels] = useState([]);
   const [saving, setSaving] = useState(false);
   const [newTagInput, setNewTagInput] = useState('');
 
   const isNewContact = !contact;
-  const isWhatsAppContact = contact && contact.contactInfo;
 
   // Handle adding a new custom tag
   const handleAddNewTag = async () => {
@@ -81,7 +75,7 @@ const ContactModal = ({
     }
 
     // Check if tag is already selected in current contact
-    const currentTags = formData.customTags.split(',').map(t => t.trim()).filter(Boolean);
+    const currentTags = formData.customTags;
     if (currentTags.includes(trimmedTag)) {
       showAlert({
         title: t('error'),
@@ -95,7 +89,7 @@ const ContactModal = ({
       // Add the new tag to current selection (for immediate UI feedback)
       setFormData(prev => ({
         ...prev,
-        customTags: [...currentTags, trimmedTag].join(', ')
+        customTags: [...currentTags, trimmedTag]
       }));
 
       // Notify parent to persist and update global tag list
@@ -118,7 +112,7 @@ const ContactModal = ({
       // Revert form state on error
       setFormData(prev => ({
         ...prev,
-        customTags: currentTags.join(', ')
+        customTags: currentTags
       }));
       showAlert({
         title: t('error'),
@@ -127,15 +121,6 @@ const ContactModal = ({
       });
     }
   };
-
-  // Initialize WhatsApp labels when contact changes
-  useEffect(() => {
-    if (isWhatsAppContact && contact.contactInfo?.labels) {
-      setSelectedWhatsappLabels(contact.contactInfo.labels);
-    } else {
-      setSelectedWhatsappLabels([]);
-    }
-  }, [contact, isWhatsAppContact]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -194,7 +179,7 @@ const ContactModal = ({
           customData: {
             email: formData.email.trim(),
             linkId: formData.linkId.trim(),
-            customTags: formData.customTags.split(',').map(tag => tag.trim()).filter(Boolean),
+            customTags: formData.customTags,
             notes: formData.notes.trim(),
             language: formData.language,
             functions: formData.functions,
@@ -208,7 +193,7 @@ const ContactModal = ({
         const { customTags: tags, ...changes } = changedFields(contact.customData, {
           email: formData.email.trim(),
           linkId: formData.linkId.trim(),
-          customTags: formData.customTags.split(',').map(tag => tag.trim()).filter(Boolean),
+          customTags: formData.customTags,
           notes: formData.notes.trim(),
           language: formData.language,
           functions: formData.functions,
@@ -221,42 +206,6 @@ const ContactModal = ({
             ...stored.filter(tag => tags.includes(tag) || !opened.includes(tag)),
             ...tags.filter(tag => !opened.includes(tag)),
           ]);
-        }
-
-        // Handle WhatsApp labels assignment for WhatsApp contacts
-        if (isWhatsAppContact && onAssignLabels) {
-          try {
-            // Get current contact labels
-            const currentLabels = (contact.contactInfo?.labels || []).map(label =>
-              typeof label === 'object' ? label.id : label
-            );
-
-            // Determine which labels to add and which to remove
-            const labelsToAdd = selectedWhatsappLabels.filter(labelId =>
-              !currentLabels.includes(labelId)
-            );
-            const labelsToRemove = currentLabels.filter(labelId =>
-              !selectedWhatsappLabels.includes(labelId)
-            );
-
-            // Create label changes array
-            const labelChanges = [
-              ...labelsToAdd.map(labelId => ({ labelId, type: 'add' })),
-              ...labelsToRemove.map(labelId => ({ labelId, type: 'remove' }))
-            ];
-
-            // Only make API call if there are changes to make
-            if (labelChanges.length > 0) {
-              await onAssignLabels(
-                contact.contactInfo.id._serialized || contact.contactInfo.id,
-                labelChanges
-              );
-              debugLogger.log('WhatsApp labels updated successfully:', labelChanges);
-            }
-          } catch (error) {
-            debugLogger.error('Error updating WhatsApp labels:', error);
-            // Don't fail the whole operation if labels assignment fails
-          }
         }
       }
 
@@ -296,7 +245,7 @@ const ContactModal = ({
       }
     >
       <form onSubmit={handleSubmit} className="space-y-4">
-        {isWhatsAppContact && (
+        {contact?.contactInfo && (
           <div className="bg-blue-50 dark:bg-blue-900/30 p-4 rounded-lg mb-4">
             <h4 className="text-sm font-medium text-blue-900 dark:text-blue-100 mb-2">
               {t('whatsappInformation')}
@@ -411,17 +360,16 @@ const ContactModal = ({
               <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">{t('clickToAddRemoveTags')}</p>
               <div className="flex flex-wrap gap-2">
                 {customTags.map((tag) => {
-                  const isSelected = formData.customTags.split(',').map(t => t.trim()).includes(tag);
+                  const isSelected = formData.customTags.includes(tag);
                   return (
                     <button
                       key={tag}
                       type="button"
                       onClick={() => {
-                        const currentTags = formData.customTags.split(',').map(t => t.trim()).filter(Boolean);
-                        const newTags = isSelected
-                          ? currentTags.filter(t => t !== tag)
-                          : [...currentTags, tag];
-                        setFormData(prev => ({ ...prev, customTags: newTags.join(', ') }));
+                        setFormData(prev => ({
+                          ...prev,
+                          customTags: isSelected ? prev.customTags.filter(other => other !== tag) : [...prev.customTags, tag]
+                        }));
                       }}
                       className={`px-2 py-1 rounded text-xs font-medium transition-colors ${
                         isSelected
@@ -464,55 +412,6 @@ const ContactModal = ({
             </div>
           </div>
         </div>
-
-        {/* WhatsApp Labels - Button Selection Only (for WhatsApp contacts only) */}
-        {isWhatsAppContact && (
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">
-              {t('whatsappLabelsAssign')}
-            </label>
-
-            {whatsappLabels.length > 0 && (
-              <div className="mb-3">
-                <p className="text-xs text-gray-600 dark:text-gray-400 mb-2">{t('clickToAssignLabels')}</p>
-                <div className="flex flex-wrap gap-2">
-                  {whatsappLabels.map((label) => {
-                    const isSelected = selectedWhatsappLabels.includes(label.id);
-                    return (
-                      <button
-                        key={label.id}
-                        type="button"
-                        onClick={() => {
-                          setSelectedWhatsappLabels(prev =>
-                            isSelected
-                              ? prev.filter(id => id !== label.id)
-                              : [...prev, label.id]
-                          );
-                        }}
-                        className={`px-2 py-1 rounded text-xs font-medium transition-colors border ${
-                          isSelected
-                            ? 'text-white border-transparent shadow-sm'
-                            : 'text-gray-700 border-gray-300 hover:border-gray-400 hover:bg-gray-50 dark:text-gray-300 dark:border-gray-600 dark:hover:border-gray-500 dark:hover:bg-gray-800'
-                        }`}
-                        style={{
-                          backgroundColor: isSelected ? label.colorHex || '#3b82f6' : 'transparent'
-                        }}
-                      >
-                        {label.name}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
-
-            {whatsappLabels.length === 0 && (
-              <p className="text-sm text-gray-500 dark:text-gray-400">
-                {t('noWhatsAppLabels')}
-              </p>
-            )}
-          </div>
-        )}
 
         {/* Birthday and Language in same row */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  buildLabelCatalog, callsFor, contactLabels, countActiveFilters, describeContract, idOf, labelIdOf, labelsByIdOf, todosFor,
+  callsFor, countActiveFilters, describeContract, idOf, todosFor,
 } from '../../src/pages/Contacts/contactsModel'
 
 describe('Contacts page model', () => {
@@ -39,49 +39,5 @@ describe('Contacts page model', () => {
   it('counts filters that are switched on', () => {
     expect(countActiveFilters({})).toBe(0)
     expect(countActiveFilters({ birthdayFilter: 'today', enableCedFilter: true, showSpamOnly: true })).toBe(3)
-    // WhatsApp labels are filtered from their own pill row, not the "More filters" menu.
-    expect(countActiveFilters({ selectedLabel: 0 })).toBe(0)
-  })
-
-  describe('WhatsApp labels', () => {
-    const labels = [
-      { id: '1', name: 'New customer', colorHex: '#ff9485' },
-      { id: 2, name: 'Paid', colorHex: '#64c4ff' },
-      { id: '3', name: 'Unused', colorHex: '#ffd429' },
-    ]
-    const contacts = [
-      { id: 'a@c.us', contactInfo: { labels: ['1', '2'] } },
-      { id: 'b@c.us', contactInfo: { labels: [{ id: 2 }, { id: '9', name: 'Legacy', colorHex: '#000000' }] } },
-      { id: 'c@c.us', contactInfo: {} },
-    ]
-
-    it('reads label ids from strings, numbers and objects', () => {
-      expect(labelIdOf('1')).toBe('1')
-      expect(labelIdOf(2)).toBe('2')
-      expect(labelIdOf({ id: 3 })).toBe('3')
-      expect(labelIdOf(null)).toBe('')
-    })
-
-    it('resolves a contact\'s labels to names and colours', () => {
-      const byId = labelsByIdOf(labels)
-      expect(contactLabels(contacts[0], byId)).toEqual([
-        { id: '1', name: 'New customer', colorHex: '#ff9485' },
-        { id: '2', name: 'Paid', colorHex: '#64c4ff' },
-      ])
-      expect(contactLabels(contacts[1], byId)[1]).toEqual({ id: '9', name: 'Legacy', colorHex: '#000000' })
-      expect(contactLabels(contacts[2], byId)).toEqual([])
-    })
-
-    it('lists every WhatsApp label with counts, plus labels only seen on contacts', () => {
-      const catalog = buildLabelCatalog(labels, contacts)
-      expect(catalog.map((l) => [l.name, l.count])).toEqual([
-        ['New customer', 1],
-        ['Paid', 2],
-        ['Unused', 0],
-        ['Legacy', 1],
-      ])
-      expect(catalog[1].colorHex).toBe('#64c4ff')
-      expect(buildLabelCatalog(null, contacts).map((l) => l.name)).toEqual(['1', '2', 'Legacy'])
-    })
   })
 })

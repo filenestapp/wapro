@@ -41,9 +41,14 @@ describe('describeAudience', () => {
   });
 
   it('joins the conditions', () => {
-    const text = describeAudience({ birthdayFilter: 'today', selectedTags: ['VIP'], selectedLabels: ['3'], minAge: 18 }, t, (id) => `L${id}`);
-    expect(text).toBe('fpWhoSome(fpWhoBirthday_todayfpAndfpWhoTagged(VIParListSeparatorL3)fpAndfpWhoAgeFrom(18))');
+    const text = describeAudience({ birthdayFilter: 'today', selectedTags: ['VIP', 'Lead'], minAge: 18 }, t);
+    expect(text).toBe('fpWhoSome(fpWhoBirthday_todayfpAndfpWhoTagged(VIParListSeparatorLead)fpAndfpWhoAgeFrom(18))');
   });
+});
+
+it('says that nobody is reached by labels of WhatsApp that a flow chose before', () => {
+  expect(describeAudience({ selectedTags: ['VIP'], selectedLabels: ['3'] }, t)).toBe('fpWhoNobody');
+  expect(describeAudience({ selectedLabels: [] }, t)).toBe('fpWhoEveryone');
 });
 
 describe('flowSentence', () => {

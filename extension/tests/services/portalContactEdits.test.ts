@@ -103,7 +103,6 @@ describe('a contact that was changed in the portal', () => {
 
 it('what WhatsApp reports about a contact is sent without the tags and notes of this device', async () => {
   const update = vi.spyOn(contactService, 'update').mockResolvedValue(undefined);
-  await send('UPDATE_LABEL_EVENT', { chat: { id }, ids: [id], labels: [], type: 'add' });
   await send('PRESENCE_CHANGE_EVENT', { id: { _serialized: id }, isOnline: true });
-  expect(update.mock.calls.map(([, customData]) => customData)).toEqual([{}, {}]);
+  expect(update.mock.calls.map(([, customData]) => customData)).toEqual([{}]);
 });

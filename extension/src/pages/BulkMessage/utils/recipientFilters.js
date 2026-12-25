@@ -1,7 +1,4 @@
 // Pure helpers for the recipient filters on the bulk-send page.
-import { buildLabelCatalog, labelIdOf } from '../../Contacts/contactsModel';
-
-export { buildLabelCatalog, labelIdOf };
 
 export function tagsOf(contact) {
   const raw = contact?.customData?.customTags;
@@ -36,12 +33,4 @@ export function buildTagCatalog(tagNames, contacts) {
   const saved = Array.from(entries.values()).filter((entry) => !extras.includes(entry));
   extras.sort((a, b) => a.name.localeCompare(b.name));
   return [...saved, ...extras];
-}
-
-/** True when the contact has any of the selected WhatsApp labels (ids compared as strings). */
-export function hasAnyLabel(contact, selectedLabels) {
-  if (!selectedLabels || selectedLabels.length === 0) return true;
-  const wanted = new Set(selectedLabels.map(labelIdOf));
-  const labels = contact?.contactInfo?.labels;
-  return Array.isArray(labels) && labels.some((label) => wanted.has(labelIdOf(label)));
 }

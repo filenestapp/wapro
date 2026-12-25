@@ -42,5 +42,5 @@ export const withoutUnsetMark = <T extends Partial<WAContact> | undefined>(info:
 
 /** Whether a message flow has no condition, and so goes to all own contacts. The numbers of days are only used with their condition. */
 export const isForEverybody = (filters?: Record<string, any> | null): boolean =>
-  !['birthdayFilter', 'cedFilter', 'selectedTags', 'selectedLabels', 'minAge', 'maxAge']
+  !['birthdayFilter', 'cedFilter', 'selectedTags', 'selectedLabels', 'wasByLabel', 'minAge', 'maxAge']
     .some(field => isFilled(filters?.[field]) || filters?.[field] === 0);

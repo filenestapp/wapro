@@ -120,7 +120,7 @@ export default {
     syncModuleTodos: 'Tarefas',
     syncModuleKnowledge: 'Base de Conhecimento',
     syncModuleCampaigns: 'Campanhas',
-    syncModuleCustomTags: 'Tags Personalizadas',
+    syncModuleCustomTags: 'Tags',
     syncModuleActions: 'Fluxo de Trabalho',
     syncModuleMedia: 'Mídia',
     syncModuleMediaTags: 'Tags de Mídia',

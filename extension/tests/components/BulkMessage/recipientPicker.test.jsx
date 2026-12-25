@@ -17,11 +17,10 @@ const people = Array.from({ length: 23 }, (_, index) => ({
   id: `${index + 1}@${index === 3 ? 'lid' : 'c.us'}`,
   contactInfo: {
     name: `Person ${index + 1}`,
-    labels: index === 0 ? [{ id: 7 }] : [],
     isContactBlocked: index === 6,
     spam: index === 7,
   },
-  customData: { customTags: index < 2 ? ['Client'] : [], lastMessageTimestamp: 30 - index },
+  customData: { customTags: index === 0 ? ['Client', 'Priority'] : index < 2 ? ['Client'] : [], lastMessageTimestamp: 30 - index },
 }));
 const team = { id: 'team@g.us', contactInfo: { name: 'Example Team', isGroup: true } };
 const button = name => screen.getByRole('button', { name });
@@ -38,11 +37,11 @@ describe('bulk recipient picker', () => {
     sessionStorage.clear();
     vi.spyOn(settingService, 'getSetting').mockResolvedValue('en');
     vi.spyOn(contactService, 'list').mockResolvedValue([...people, team, { id: '0@c.us' }]);
-    vi.spyOn(whatsappService, 'request').mockResolvedValue([{ id: '7', name: 'Priority' }]);
+    vi.spyOn(whatsappService, 'request').mockResolvedValue([]);
     vi.spyOn(campaignService, 'getCampaigns').mockResolvedValue([]);
     vi.spyOn(messageService, 'list').mockResolvedValue([]);
     vi.spyOn(customTagService, 'migrateFromSettings').mockResolvedValue();
-    vi.spyOn(customTagService, 'list').mockResolvedValue([{ name: 'Client' }]);
+    vi.spyOn(customTagService, 'list').mockResolvedValue([{ name: 'Client' }, { name: 'Priority' }]);
     vi.spyOn(customTagService, 'getColorMap').mockResolvedValue({});
   });
   afterEach(() => {
@@ -148,6 +147,28 @@ describe('bulk recipient picker', () => {
     expect(await screen.findByText(/must be removed before sending/i)).toBeInTheDocument();
   });
 
+  it('lists a person with two saved IDs once when a tag is chosen, and offers nobody who is blocked with either ID', async () => {
+    const contact = (id, name, tags, info) => ({ id, contactInfo: { name, hasChat: true, ...info }, customData: { customTags: tags } });
+    contactService.list.mockResolvedValue([...people, team,
+      // The tag is on both, on the first or on the second one.
+      contact('91@lid', 'Person 91', ['Priority'], { duplicateIds: ['81@c.us'] }), contact('81@c.us', 'Person 81', ['Priority']),
+      contact('92@lid', 'Person 92', ['Priority'], { duplicateIds: ['82@c.us'] }), contact('82@c.us', 'Person 82', []),
+      contact('93@lid', 'Person 93', [], { duplicateIds: ['83@c.us'] }), contact('83@c.us', 'Person 83', ['Priority']),
+      // The other ID is blocked, or this one.
+      contact('94@lid', 'Person 94', ['Priority'], { duplicateIds: ['84@c.us'] }), contact('84@c.us', 'Person 84', [], { isContactBlocked: true }),
+      contact('95@lid', 'Person 95', ['Priority'], { duplicateIds: ['85@c.us'], isContactBlocked: true }), contact('85@c.us', 'Person 85', ['Priority']),
+    ]);
+    await openPicker();
+    fireEvent.click(button('Filters'));
+    fireEvent.click(button(/^Priority/));
+    const names = () => screen.getAllByRole('checkbox', { name: /^Person/ }).filter(row => !row.disabled).map(row => row.getAttribute('aria-label').split(' ·')[0]).sort();
+    expect(names()).toEqual(['Person 1', 'Person 83', 'Person 91', 'Person 92']);
+    expect(person(94)).toBeDisabled();
+    expect(person(95)).toBeDisabled();
+    fireEvent.click(button('Select all matches (4)'));
+    expect(button('Selected (4)')).toBeEnabled();
+  });
+
   it('returns to the previous page after removing the final item on a selected page', async () => {
     await openPicker();
     fireEvent.click(button('Select all matches (21)'));
@@ -172,10 +193,9 @@ describe('bulk recipient picker', () => {
     fireEvent.click(screen.getByRole('checkbox', { name: /Example Team/ }));
     fireEvent.click(button(/^Personal/));
     fireEvent.click(button('Filters'));
-    fireEvent.click(button(/^Client/));
     fireEvent.click(button(/^Priority/));
-    fireEvent.click(button(/Filters.*2/));
-    expect(button(/Filters.*2/)).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(button(/Filters.*1/));
+    expect(button(/Filters.*1/)).toHaveAttribute('aria-expanded', 'false');
     expect(screen.getAllByRole('checkbox')).toHaveLength(1);
     fireEvent.click(button('Select all matches (1)'));
     expect(button('1 selected outside results')).toBeVisible();

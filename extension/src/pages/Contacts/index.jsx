@@ -11,7 +11,6 @@ import Modal from '../../components/ui/Modal';
 import { useChatsKnown } from '../../hooks/useChatsKnown';
 import { useContacts } from './hooks/useContacts';
 import { useCustomTags } from './hooks/useCustomTags';
-import { useWhatsAppLabels } from './hooks/useWhatsAppLabels';
 import { useContactSelection } from './hooks/useContactSelection';
 import { usePagination } from './hooks/usePagination';
 import { useContactFilters } from './hooks/useContactFilters';
@@ -23,13 +22,13 @@ import { authService } from '../../services/authService';
 import { isCloudSyncEnabled } from '../../services/syncTimeManager';
 import { CONTACTS_CHANGED_EVENT } from '../../services/sync/contactSyncManager';
 import { chatListSyncManager } from '../../services/sync/chatListSyncManager';
+import { TAG_LINKS_EVENT } from '../../services/tagLinks/keys';
 
 // Import child components
 import ContactRow from './components/ContactRow';
 import ContactDetail from './components/ContactDetail';
 import ContactsToolbar from './components/ContactsToolbar';
 import TagManager from './components/TagManager';
-import LabelManager from './components/LabelManager';
 import LoadingSpinner from './components/LoadingSpinner';
 import EmptyState from './components/EmptyState';
 import Pagination from './components/Pagination';
@@ -40,7 +39,7 @@ import CsvUploadModal from './components/CsvUploadModal';
 import { useExtensionPermissions } from '../../contexts/ExtensionPermissionContext';
 import { todoService } from '../../services/todoService';
 import { callLogService } from '../../services/callLogService';
-import { BULK_PRESELECT_KEY, buildLabelCatalog, callsFor, labelIdOf, labelsByIdOf, todosFor } from './contactsModel';
+import { BULK_PRESELECT_KEY, callsFor, todosFor } from './contactsModel';
 import { formatNumber } from '../../utils/localFormat';
 import { isOwnContact } from '../../utils/ownContacts';
 import OtherContactsNotice from '../../components/OtherContactsNotice';
@@ -91,52 +90,21 @@ const Contacts = ({ onPageChange }) => {
     deleteMultipleContacts,
   } = contactsHook;
 
-  const tagsHook = useCustomTags(
-    setContacts,
-    contactService,
-    showAlert,
-    showConfirm,
-    t
-  );
   const {
+    tags,
     customTags,
+    tagColors,
+    links,
     selectedTag,
     setSelectedTag,
-    showTagManager,
-    setShowTagManager,
-    showTagSection,
-    setShowTagSection,
-    loadingTags,
-    editingTag,
-    setEditingTag,
-    tagColors,
-    setTagColors,
-    setCustomTags,
     loadCustomTags,
     addTag,
-    deleteTag,
     renameTag,
+    deleteTag,
     setTagColor,
-  } = tagsHook;
-
-  const labelsHook = useWhatsAppLabels(loadContacts, showAlert, showConfirm, t);
-  const {
-    whatsappLabels,
-    selectedLabel,
-    setSelectedLabel,
-    showLabelManager,
-    setShowLabelManager,
-    showLabelSection,
-    setShowLabelSection,
-    loadingLabels,
-    editingLabel,
-    setEditingLabel,
-    loadWhatsappLabels,
-    addWhatsappLabel,
-    editWhatsappLabel,
-    deleteWhatsappLabel,
-    assignLabelsToContact,
-  } = labelsHook;
+    setTagLinked,
+    answerRemoval,
+  } = useCustomTags(setContacts, showAlert, t);
 
   const selectionHook = useContactSelection();
   const {
@@ -151,8 +119,7 @@ const Contacts = ({ onPageChange }) => {
   const filtersHook = useContactFilters(
     contactsByServer,
     activeTab,
-    selectedTag,
-    selectedLabel
+    selectedTag
   );
   const {
     searchTerm,
@@ -192,7 +159,6 @@ const Contacts = ({ onPageChange }) => {
   const batchOpsHook = useBatchOperations(
     contacts,
     contactService,
-    assignLabelsToContact,
     loadContacts,
     showAlert,
     t
@@ -202,10 +168,6 @@ const Contacts = ({ onPageChange }) => {
     setShowBatchOperations,
     batchSelectedTags,
     setBatchSelectedTags,
-    batchSelectedLabels,
-    setBatchSelectedLabels,
-    batchOperationType,
-    setBatchOperationType,
     batchOperationMode,
     setBatchOperationMode,
     batchProcessing,
@@ -248,7 +210,6 @@ const Contacts = ({ onPageChange }) => {
     const initializeContacts = async () => {
       await loadContacts();
       await loadCustomTags();
-      await loadWhatsappLabels();
 
       const connectionInfo = whatsappService.getConnectionInfo();
       setCurrentUser(connectionInfo.user);
@@ -276,11 +237,11 @@ const Contacts = ({ onPageChange }) => {
   // Reset to first page when filters change
   useEffect(() => {
     resetPage();
-  }, [searchTerm, selectedTag, selectedLabel, birthdayFilter, showOthers, resetPage]);
+  }, [searchTerm, selectedTag, birthdayFilter, showOthers, resetPage]);
   // Another tab or filter starts with the own contacts again
   useEffect(() => {
     setShowOthers(false);
-  }, [activeTab, selectedTag, selectedLabel, birthdayFilter, enableCedFilter, showSelectedOnly, showManualOnly, showSpamOnly, setShowOthers]);
+  }, [activeTab, selectedTag, birthdayFilter, enableCedFilter, showSelectedOnly, showManualOnly, showSpamOnly, setShowOthers]);
 
 
   // Check for birthday filter from sessionStorage (from Dashboard navigation)
@@ -362,8 +323,14 @@ const Contacts = ({ onPageChange }) => {
   // What the sync brings while the page is open
   useEffect(() => {
     const reload = async () => setContacts(await contactService.list());
+    // What was changed in WhatsApp
+    const onTagsChanged = ({ detail }) => { if (detail?.content) void reload(); };
     window.addEventListener(CONTACTS_CHANGED_EVENT, reload);
-    return () => window.removeEventListener(CONTACTS_CHANGED_EVENT, reload);
+    window.addEventListener(TAG_LINKS_EVENT, onTagsChanged);
+    return () => {
+      window.removeEventListener(CONTACTS_CHANGED_EVENT, reload);
+      window.removeEventListener(TAG_LINKS_EVENT, onTagsChanged);
+    };
   }, [setContacts]);
 
   // People that the import did not add
@@ -437,20 +404,6 @@ const Contacts = ({ onPageChange }) => {
     } else {
       setSelectedContacts(new Set(failedIds));
       showAlert({ title: t('error'), message: t('failedToDeleteContacts'), type: 'error' });
-    }
-  };
-
-  const handleAddTag = (tagName) => {
-    if (!canUpdateContact) return;
-    if (tagName?.trim()) {
-      addTag(tagName.trim());
-    }
-  };
-
-  const handleAddWhatsappLabel = (labelName) => {
-    if (!canUpdateContact) return;
-    if (labelName?.trim()) {
-      addWhatsappLabel(labelName.trim());
     }
   };
 
@@ -594,20 +547,6 @@ const Contacts = ({ onPageChange }) => {
     return () => document.removeEventListener('mousedown', close);
   }, [showIoMenu]);
 
-  const labelsById = useMemo(() => labelsByIdOf(whatsappLabels), [whatsappLabels]);
-  const labelOptions = useMemo(
-    () => buildLabelCatalog(whatsappLabels, contactsByServer[activeTab] || []),
-    [whatsappLabels, contactsByServer, activeTab]
-  );
-
-  // If the selected WhatsApp label no longer exists, stop filtering by it.
-  useEffect(() => {
-    if (selectedLabel == null || loadingLabels) return;
-    if (!labelOptions.some((label) => labelIdOf(label) === labelIdOf(selectedLabel))) {
-      setSelectedLabel(null);
-    }
-  }, [labelOptions, selectedLabel, loadingLabels, setSelectedLabel]);
-
   const openContact = (contact, tab = 'todos') => {
     setActiveId(contact.id);
     setDetailTab((prev) => ({ tab, request: prev.request + 1 }));
@@ -724,58 +663,25 @@ const Contacts = ({ onPageChange }) => {
             onSelectTag={setSelectedTag}
             onManageTags={() => setShowTagTools((v) => !v)}
             showTagTools={showTagTools}
-            whatsappLabels={labelOptions}
-            selectedLabel={selectedLabel}
-            onSelectLabel={setSelectedLabel}
+            tagQuestions={Object.values(links.links).filter(({ removed, untagged, twin }) => removed.length || untagged.length || twin).length}
             filters={filterState}
             setters={filterSetters}
             t={t}
           />
 
           {showTagTools && (
-            <div className="flex flex-col gap-3">
-              <TagManager
-                customTags={customTags}
-                tagColors={tagColors}
-                selectedTag={selectedTag}
-                showTagManager={showTagManager}
-                showTagSection
-                loadingTags={loadingTags}
-                editingTag={editingTag}
-                contactsByServer={contactsByServer}
-                activeTab={activeTab}
-                onAddTag={handleAddTag}
-                onRenameTag={renameTag}
-                onSetTagColor={setTagColor}
-                onSelectTag={setSelectedTag}
-                onToggleManager={() => setShowTagManager(!showTagManager)}
-                onToggleSection={() => setShowTagTools(false)}
-                onLoadTags={loadCustomTags}
-                setEditingTag={setEditingTag}
-                setCustomTags={setCustomTags}
-                setTagColors={setTagColors}
-                setSelectedTag={setSelectedTag}
-                setContacts={setContacts}
-              />
-              <LabelManager
-                whatsappLabels={whatsappLabels}
-                selectedLabel={selectedLabel}
-                showLabelManager={showLabelManager}
-                showLabelSection={showLabelSection}
-                loadingLabels={loadingLabels}
-                editingLabel={editingLabel}
-                contactsByServer={contactsByServer}
-                activeTab={activeTab}
-                onAddLabel={handleAddWhatsappLabel}
-                onEditLabel={editWhatsappLabel}
-                onSelectLabel={setSelectedLabel}
-                onToggleManager={() => setShowLabelManager(!showLabelManager)}
-                onToggleSection={() => setShowLabelSection(!showLabelSection)}
-                onLoadLabels={loadWhatsappLabels}
-                setEditingLabel={setEditingLabel}
-                setSelectedLabel={setSelectedLabel}
-              />
-            </div>
+            <TagManager
+              tags={tags}
+              contacts={contacts}
+              links={links}
+              canEdit={canUpdateContact}
+              onAdd={addTag}
+              onRename={renameTag}
+              onColor={setTagColor}
+              onLink={setTagLinked}
+              onAnswer={answerRemoval}
+              onDelete={deleteTag}
+            />
           )}
         </div>
 
@@ -841,31 +747,16 @@ const Contacts = ({ onPageChange }) => {
               selectedCount={selectedContacts.size}
               customTags={customTags}
               tagColors={tagColors}
-              whatsappLabels={whatsappLabels}
-              batchOperationType={batchOperationType}
               batchOperationMode={batchOperationMode}
               batchSelectedTags={batchSelectedTags}
-              batchSelectedLabels={batchSelectedLabels}
               batchProcessing={batchProcessing}
               onClose={() => setShowBatchOperations(false)}
-              onTypeChange={(type) => {
-                setBatchOperationType(type);
-                setBatchSelectedTags([]);
-                setBatchSelectedLabels([]);
-              }}
               onModeChange={setBatchOperationMode}
               onTagToggle={(tag) => {
                 if (batchSelectedTags.includes(tag)) {
                   setBatchSelectedTags(batchSelectedTags.filter(x => x !== tag));
                 } else {
                   setBatchSelectedTags([...batchSelectedTags, tag]);
-                }
-              }}
-              onLabelToggle={(labelId) => {
-                if (batchSelectedLabels.includes(labelId)) {
-                  setBatchSelectedLabels(batchSelectedLabels.filter(id => id !== labelId));
-                } else {
-                  setBatchSelectedLabels([...batchSelectedLabels, labelId]);
                 }
               }}
               onExecute={handleBatchOperation}
@@ -886,7 +777,6 @@ const Contacts = ({ onPageChange }) => {
                     active={contact.id === activeId}
                     selected={selectedContacts.has(contact.id)}
                     tagColors={tagColors}
-                    labelsById={labelsById}
                     onOpen={(c) => openContact(c)}
                     onToggleSelect={(c) => selectContact(c.contactInfo?.isManual, c.id)}
                     onOpenChat={(c) => handleSendMessage(c)}
@@ -972,7 +862,6 @@ const Contacts = ({ onPageChange }) => {
         <ContactModal
           contact={null}
           customTags={customTags}
-          whatsappLabels={whatsappLabels}
           contactService={contactService}
           showAlert={showAlert}
           onClose={() => setShowAddModal(false)}
@@ -980,7 +869,6 @@ const Contacts = ({ onPageChange }) => {
             loadContacts();
             setShowAddModal(false);
           }}
-          onAssignLabels={assignLabelsToContact}
           onAddTag={addTag}
         />
       )}
@@ -989,7 +877,6 @@ const Contacts = ({ onPageChange }) => {
         <ContactModal
           contact={editingContact}
           customTags={customTags}
-          whatsappLabels={whatsappLabels}
           contactService={contactService}
           showAlert={showAlert}
           onClose={() => setEditingContact(null)}
@@ -997,7 +884,6 @@ const Contacts = ({ onPageChange }) => {
             loadContacts();
             setEditingContact(null);
           }}
-          onAssignLabels={assignLabelsToContact}
           onAddTag={addTag}
         />
       )}

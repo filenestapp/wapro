@@ -1,4 +1,4 @@
-import { ACCESS_EVENT, getConnection, getCover, isLeaving, mayUseCloud, setConnection, startTimer } from './access';
+import { ACCESS_EVENT, getConnection, getCover, isLeaving, isUndecided, mayUseCloud, setConnection, startTimer } from './access';
 import { readOwner } from './accountDatabase';
 import { switchAccount } from './accountSwitch';
 import { StaleSignInError, authService } from './authService';
@@ -30,6 +30,7 @@ import { chatListSyncManager } from './sync/chatListSyncManager';
 import { callLogSyncManager } from './sync/callLogSyncManager';
 import { pluginSyncManager } from './sync/pluginSyncManager';
 import workflowSchedulerService from './workflowSchedulerService';
+import { tagLinks } from './tagLinks';
 import { currentAccount, watchAccount } from './currentAccount';
 import { noteLeft } from './missedCampaigns';
 import { applyShared, applySharedKnowledge, withOwnIds, sharedFlows, sharedPlugins, sharedTemplates } from './sync/sharedContent';
@@ -40,6 +41,8 @@ import { syncUserSettings as synchronizeUserSettings } from './sync/settingsSync
 import type { ExtensionPermissionSet } from '../config/extensionPermissions';
 import type { WAContact } from '../types/whatsapp';
 
+/** What tags need before they are compared with WhatsApp. */
+const TAG_MODULES: SyncModuleKey[] = ['contacts', 'customTags', 'settings'];
 const PUBLIC_CONFIG_SYNC_INTERVAL_MS = 10 * 60 * 1000;
 
 // The pauses between the tries to reach the server.
@@ -149,6 +152,8 @@ class AppStartupManager {
   private publicConfigSync: { forced: boolean; read: Promise<boolean> } | null = null;
   private startupCleanupTasks: Array<() => void> = [];
   private lastSyncResult: ManualSyncResult | null = null;
+  /** Whether this session has read the contacts, tags and settings from the cloud. */
+  private isTagAccount: (() => boolean) | null = null;
 
   /**
    * 初始化App - 主启动流程
@@ -193,6 +198,8 @@ class AppStartupManager {
         // Stay local until the commercial session has been validated.
         await this.handleOfflineInitialization();
       }
+      // Also if somebody signed out meanwhile and the rest was left out.
+      if (startup === this.startupGeneration && options.enableSync !== false) this.startTagLinks();
 
       if (startup !== this.startupGeneration) return;
       // Local startup is complete even if the API is unavailable.
@@ -358,7 +365,16 @@ class AppStartupManager {
     if (this.options.enableSync !== false) {
       await workflowSchedulerService.start();
       debugLogger.log('AppStartupManager: Workflow scheduler started');
+      this.startTagLinks();
     }
+  }
+
+  /** Also after a start without a connection: it waits by itself until the cloud can be read. */
+  private startTagLinks(): void {
+    tagLinks.start({
+      isRead: async () => (await isCloudSyncEnabled() ? Boolean(this.isTagAccount?.()) || this.readTags() : !isUndecided()),
+      read: async () => (await isCloudSyncEnabled() ? this.readTags() : !isUndecided()),
+    });
   }
 
   /**
@@ -972,10 +988,23 @@ class AppStartupManager {
     }
   }
 
+  /** Also when the first sync has failed. */
+  private async readTags(): Promise<boolean> {
+    const isAccountNow = watchAccount();
+    // Reading the contacts can take long. The tags and links come last, or what was switched off meanwhile would go on.
+    if ((await this.syncContacts()).status !== 'succeeded') return false;
+    const outcomes = await Promise.all([this.syncCustomTags(), this.syncUserSettings()]);
+    if (!outcomes.every(({ status }) => status === 'succeeded') || !isAccountNow()) return false;
+    this.isTagAccount = isAccountNow;
+    return true;
+  }
+
   /**
    * 执行双向数据同步
    */
   private async performBidirectionalSync(generation?: number): Promise<ManualSyncResult> {
+    const isAccountNow = watchAccount();
+    this.isTagAccount = null;
     this.updateState({ syncStatus: 'syncing' });
 
     try {
@@ -1025,6 +1054,7 @@ class AppStartupManager {
 
       const result = this.buildSyncResult(true, outcomes);
       this.lastSyncResult = result;
+      if (TAG_MODULES.every(module => result.succeededModules.includes(module))) this.isTagAccount = isAccountNow;
       this.updateState({ syncStatus: result.outcome === 'succeeded' ? 'completed' : 'failed' });
       debugLogger.log('AppStartupManager: Bidirectional sync completed', {
         outcome: result.outcome,
@@ -1364,6 +1394,7 @@ class AppStartupManager {
     authService.cleanup();
     networkManager.cleanup();
     workflowSchedulerService.stop();
+    tagLinks.stop();
     debugLogger.log('AppStartupManager: Cleanup completed');
   }
 }

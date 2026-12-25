@@ -8,14 +8,13 @@ Contacts/
 ├── hooks/                    # ✅ ALL COMPLETED
 │   ├── useContacts.js
 │   ├── useCustomTags.js
-│   ├── useWhatsAppLabels.js
 │   ├── useContactSelection.js
 │   ├── usePagination.js
 │   ├── useContactFilters.js
 │   ├── useBatchOperations.js
 │   └── useCsvOperations.js
 ├── components/               # ⏳ TODO
-│   └── (10 components to extract)
+│   └── (9 components to extract)
 ├── utils/                    # ✅ COMPLETED
 │   └── csvParser.js
 ├── REFACTOR_PLAN.md         # ✅ Complete refactoring guide
@@ -24,17 +23,16 @@ Contacts/
 
 ## ✅ Completed Work
 
-### Hooks (8/8 completed)
+### Hooks (7/7 completed)
 All business logic has been extracted into custom hooks:
 
 1. **useContacts.js** (155 lines) - Contact CRUD, syncing, organization
-2. **useCustomTags.js** (192 lines) - Tag management with colors
-3. **useWhatsAppLabels.js** (125 lines) - WhatsApp label operations
-4. **useContactSelection.js** (42 lines) - Selection state management
-5. **usePagination.js** (45 lines) - Pagination logic
-6. **useContactFilters.js** (87 lines) - Search and filtering
-7. **useBatchOperations.js** (148 lines) - Batch tag/label operations
-8. **useCsvOperations.js** (138 lines) - CSV import/export
+2. **useCustomTags.js** - The tags, also those that are kept as labels in WhatsApp (`src/services/tagLinks/`)
+3. **useContactSelection.js** (42 lines) - Selection state management
+4. **usePagination.js** (45 lines) - Pagination logic
+5. **useContactFilters.js** (87 lines) - Search and filtering
+6. **useBatchOperations.js** (148 lines) - Batch tag operations
+7. **useCsvOperations.js** (138 lines) - CSV import/export
 
 ### Utils (1/1 completed)
 - **csvParser.js** (61 lines) - CSV parsing and validation
@@ -44,7 +42,7 @@ All business logic has been extracted into custom hooks:
 
 ## ⏳ Remaining Work
 
-### Components to Extract (0/10 completed)
+### Components to Extract (0/9 completed)
 
 #### Priority 1: Core Components
 These are essential for basic functionality:
@@ -57,50 +55,43 @@ These are essential for basic functionality:
 2. **ContactModal.jsx** (~400 lines)
    - Location: Original file lines 1259-1673
    - Purpose: Create/edit contact form
-   - Props: `contact`, `onClose`, `onSave`, `customTags`, `whatsappLabels`
+   - Props: `contact`, `onClose`, `onSave`, `customTags`
 
 #### Priority 2: Management Components
-These handle tag and label management:
+This handles the tags:
 
-3. **TagManager.jsx** (~100 lines)
-   - Location: Original file lines 2083-2152
-   - Purpose: Custom tag creation and editing
-   - Props: `tags`, `tagColors`, `onAdd`, `onDelete`, `onRename`, `onSetColor`
-
-4. **LabelManager.jsx** (~80 lines)
-   - Location: Original file lines 2257-2319
-   - Purpose: WhatsApp label management
-   - Props: `labels`, `onAdd`, `onEdit`, `onDelete`
+3. **TagManager.jsx**
+   - Purpose: Tags, the switch that keeps a tag in WhatsApp too, and the questions about people who are on one side only
 
 #### Priority 3: UI Components
 These improve UI organization:
 
-5. **BatchOperationsPanel.jsx** (~220 lines)
+4. **BatchOperationsPanel.jsx** (~220 lines)
    - Location: Original file lines 2454-2671
    - Purpose: Batch operations interface
-   - Props: `selectedCount`, `tags`, `labels`, `onExecute`
+   - Props: `selectedCount`, `tags`, `onExecute`
 
-6. **GroupMembersModal.jsx** (~90 lines)
+5. **GroupMembersModal.jsx** (~90 lines)
    - Location: Original file lines 2959-3042
    - Purpose: Display group members
    - Props: `isOpen`, `groupContact`, `members`, `loading`, `onClose`
 
-7. **ContactsHeader.jsx** (~40 lines)
+6. **ContactsHeader.jsx** (~40 lines)
    - Location: Original file lines 2002-2019
    - Purpose: Page title and add button
    - Props: `onAddContact`
 
-8. **ContactsTabs.jsx** (~30 lines)
+7. **ContactsTabs.jsx** (~30 lines)
    - Location: Original file lines 2022-2040
    - Purpose: Server tabs navigation
    - Props: `servers`, `activeTab`, `onTabChange`
 
-9. **Pagination.jsx** (~80 lines)
+8. **Pagination.jsx** (~80 lines)
    - Location: Original file lines 2728-2800
    - Purpose: Pagination controls
    - Props: `currentPage`, `totalPages`, `onPageChange`
 
-10. **CsvUploadModal.jsx** (~130 lines)
+9. **CsvUploadModal.jsx** (~130 lines)
     - Location: Original file lines 2819-2934
     - Purpose: CSV preview and confirmation
     - Props: `isOpen`, `data`, `progress`, `onConfirm`, `onCancel`
