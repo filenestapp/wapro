@@ -1,7 +1,7 @@
 {
   "metadata": {
-    "title": "Wapro.ai - WhatsApp Web Productivity Assistant",
-    "description": "Add contacts, bulk messaging, templates, AI tools, workflows, plugins, and analytics directly to WhatsApp Web with WA Pro.",
+    "title": "WA Pro: AI replies, translation and contacts for WhatsApp Web",
+    "description": "WA Pro is a Chrome extension and desktop app for WhatsApp Web. AI replies, translation, customer tags, follow-ups and bulk messages for solo sellers and small teams. Free plan available.",
     "keywords": "WhatsApp Web productivity, WhatsApp automation, bulk messaging, WhatsApp AI assistant, WA Pro, Wapro.ai"
   },
   "nav": {
@@ -20,7 +20,11 @@
   },
   "homeCta": {
     "installExtension": "Add to Chrome",
-    "downloadDesktop": "Download desktop app"
+    "downloadDesktop": "Download desktop app",
+    "copyLink": "Copy the link for your computer",
+    "linkCopied": "Copied. Open it in Chrome on a computer",
+    "copyFailed": "Open the store page",
+    "computerNote": "WA Pro runs on a computer, in Chrome or as a desktop app."
   },
   "download": {
     "metadataTitle": "Download WA Pro Desktop - Wapro.ai",
@@ -73,27 +77,32 @@
     "downloadFile": "Download"
   },
   "features": {
-    "metaTitle": "Features - Wapro.ai",
-    "metaDescription": "Everything WA Pro adds to WhatsApp Web: saved and AI replies, translation, contact tags, bulk messages, a knowledge base, workflows, plugins and reports.",
+    "metaTitle": "WhatsApp Web features: AI replies, translation, bulk messages | WA Pro",
+    "metaDescription": "What WA Pro adds to WhatsApp Web and which plan includes it: translation, AI and quick replies, contact tags, bulk messages, automatic replies, Flows, plugins and reports.",
     "title": "Everything WA Pro adds to WhatsApp",
-    "lead": "Replies, customers, campaigns, automation and reports, all working next to the chats your team already has open.",
+    "lead": "Replies, customers, campaigns, automation and reports, all working next to the chats you already have open.",
     "jump": "Sections on this page",
     "reply": {
       "nav": "Replying",
       "title": "Reply faster without leaving the chat",
-      "body": "Open the WA Pro panel from WhatsApp Web's left rail beside any conversation. Saved replies, translation and AI drafts are one click away, and nothing goes out until you press send.",
-      "points": "Saved replies you insert with a shortcut|Translate incoming and outgoing messages|AI drafts a reply from the conversation",
-      "tools": "Saved replies|Translate|AI reply|Analyze|Plugins",
-      "savedTitle": "Saved replies",
+      "body": "Translation and AI drafts are next to the message box, and quick replies appear when you type /. A draft only goes out when you press send.",
+      "points": "Translate incoming and outgoing messages|AI drafts a reply from the conversation|Quick replies: type / and search by title",
+      "tools": "Quick replies|Translate|AI reply",
+      "savedTitle": "Quick replies",
       "saved1": "We're open 9am to 8pm, Monday to Saturday.",
       "saved2": "Orders placed before 3pm ship the same day.",
-      "saved3": "You can pay by bank transfer or cash on delivery."
+      "saved3": "You can pay by bank transfer or cash on delivery.",
+      "planNote": "Translation and AI use AI credits and need an account: 1 credit for a translation, 3 for a reply draft. Free includes 50 credits a month.",
+      "saved1Title": "Opening hours",
+      "saved2Title": "Shipping",
+      "saved3Title": "Payment",
+      "demoLabel": "Try it"
     },
     "contacts": {
       "nav": "Customers",
       "title": "Know who you're talking to",
-      "body": "Contacts sync from WhatsApp. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
-      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday",
+      "body": "WA Pro adds your WhatsApp contacts each time it starts. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
+      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Sync contacts again without a restart",
       "import": "Import CSV",
       "export": "Export",
       "columns": "Name|Tag|Last chat",
@@ -104,25 +113,27 @@
       "nav": "Campaigns",
       "title": "Message many customers, one name at a time",
       "body": "Write a template once and WA Pro fills in each customer's details. Attach images or files, schedule the send, and pause it whenever you need to.",
-      "points": "Placeholders and random variations|Text, images, files, lists and events|Schedule, pause, resume and review history",
+      "points": "Placeholders and random variations|Text, images, files, lists and events|Schedule, pause and resume|Send history",
       "templateLabel": "Template",
       "template": "Hi {name}, your order {order} is ready for pickup.",
       "campaignName": "Weekend restock",
       "status": "Sending",
       "progress": "64 of 120 sent",
-      "pause": "Pause"
+      "pause": "Pause",
+      "planNote": "Free: up to 20 recipients per send with an account, 10 without, and 3 sends a day. Pro and Business have no such limit. A scheduled send goes out only while WA Pro is open. Send only to people who agreed to hear from you."
     },
     "automation": {
       "nav": "Automation",
       "title": "Let routine answers and tasks run themselves",
-      "body": "Keep approved answers in a knowledge base for automatic replies. Workflows and plugins connect chats to the tools you already use, through webhooks.",
-      "points": "Automatic replies from your knowledge base|Workflows that run in the browser or on the server|Plugins and webhooks with stored credentials",
+      "body": "Answer routine questions from your knowledge base, and let Flows run several steps in a row. On Business, plugins and webhooks connect chats to your other tools.",
+      "points": "Automatic replies from your knowledge base|Flows and Auto-forward|Plugins and webhooks with stored credentials",
       "when": "When",
       "whenText": "A customer asks about price",
       "then": "Then",
       "thenText": "Reply from the knowledge base",
       "and": "And",
-      "andText": "Tag as New lead and notify sales"
+      "andText": "Tag as New lead and notify sales",
+      "planNote": "Automatic AI replies can also be tried on Free: 3 credits each, from the 50 credits a month. When they are used up, the replies stop. Pro and Business include more credits."
     },
     "reports": {
       "nav": "Reports",
@@ -136,7 +147,7 @@
       "topicList": "Delivery time|Price|Sizes|Returns"
     },
     "more": {
-      "title": "Also included",
+      "title": "More tools",
       "media": {
         "title": "Media library",
         "body": "Keep images, videos and files ready to reuse in chats and campaigns."
@@ -146,21 +157,21 @@
         "body": "Turn a conversation into a task with a due date, so nothing is forgotten."
       },
       "recurring": {
-        "title": "Recurring workflows",
-        "body": "Run a workflow on a schedule, like a Monday reminder for unpaid orders."
+        "title": "Recurring flows",
+        "body": "Run a flow on a schedule while WA Pro is open, like a Monday reminder for unpaid orders."
       },
       "desktop": {
         "title": "Desktop app",
-        "body": "The same tools in an app for Windows and macOS, with WhatsApp Web built in."
+        "body": "WA Pro in its own window on Windows and macOS, with WhatsApp Web built in."
       }
     },
     "closing": {
       "title": "Try it on your own chats",
-      "body": "Install the free extension and open WhatsApp Web. Your chats stay where they are."
+      "body": "Install the free extension and open WhatsApp Web."
     }
   },
   "plugins": {
-    "metaTitle": "Plugins - Wapro.ai",
+    "metaTitle": "WhatsApp plugins: your own buttons and webhooks in chats | WA Pro",
     "metaDescription": "Add your own buttons to WhatsApp chats. WA Pro plugins call your webhooks and show the result next to the conversation.",
     "title": "Put your own buttons inside WhatsApp chats",
     "lead": "A plugin is a button next to the contact's name. It sends the chat's details to your webhook and shows what comes back, like an order status or a customer record.",
@@ -177,7 +188,7 @@
       "customerMsg": "Hi! Any update on my order A-1042?"
     },
     "uses": {
-      "title": "What teams build with plugins",
+      "title": "What you can build with plugins",
       "orders": {
         "title": "Look up an order",
         "body": "Show order, booking or delivery status for the customer you're chatting with.",
@@ -243,35 +254,35 @@
     },
     "closing": {
       "title": "Bring your tools into the conversation",
-      "body": "Plugins come with the Business plan. Install the extension to try everything else for free.",
+      "body": "Plugins come with the Business plan. You can install WA Pro for free first and upgrade later.",
       "pricing": "Compare plans"
-    }
+    },
+    "seeBusiness": "See the Business plan"
   },
   "pricing": {
-    "metaTitle": "Pricing - Wapro.ai",
-    "metaDescription": "WA Pro plans for WhatsApp teams: start free, then add campaigns, AI, workflows and plugins when you need them.",
-    "title": "Start free. Upgrade when your team needs more.",
+    "metaTitle": "Pricing: Free, Pro and Business plans | WA Pro",
+    "metaDescription": "WA Pro costs $0, $19 or $49 a month. Compare seats, AI credits, storage and features of the Free, Pro and Business plans for WhatsApp Web.",
+    "title": "Start free. Upgrade when you need more.",
     "lead": "Every plan works in Chrome and in the desktop app. Prices are in US dollars.",
     "popular": "Most popular",
     "perMonth": "/month",
     "free": {
       "name": "Free",
       "description": "For one person trying WA Pro on their own chats.",
-      "cta": "Add to Chrome",
-      "features": "Local-first workspace (no cloud sync)|Contact tags and labels|Saved replies and templates|Basic AI replies and translation|Dashboard and contacts on your device|With an account: bulk messages to 20 recipients, 3 times a day",
+      "features": "Contacts and tags, stored on your computer|Message templates|AI replies, automatic AI replies and translation, with an account|Today page with chats that wait for a reply|Bulk messages to 20 recipients, 3 times a day, with an account",
       "altCta": "Or download the desktop app"
     },
     "pro": {
       "name": "Pro",
       "description": "For busy sellers who run campaigns and want AI help.",
       "cta": "Start free trial",
-      "features": "Everything in Free|Cloud sync across devices|Cloud media library|Bulk campaigns and scheduling|Flows and Auto-forward|AI replies, translation and analysis|Priority support"
+      "features": "Everything in Free|Bulk messages without the Free limits|Quick replies, and automatic replies from your knowledge base|Flows and Auto-forward|To-dos, call logs and reports|Cloud sync and media library"
     },
     "business": {
       "name": "Business",
       "description": "For teams that share WhatsApp work and connect other tools.",
       "cta": "Start Business",
-      "features": "Everything in Pro|Team admin portal|Plugins and webhooks|Integration steps in Flows|Credentials for connected tools|CRM connections such as Zoho|Business support"
+      "features": "Everything in Pro|Team admin portal|Plugins and webhooks|Integration steps in Flows|Connect a CRM or other system through its API"
     },
     "desktopNote": "Prefer an app?",
     "desktopLink": "Download for Windows or macOS",
@@ -280,17 +291,17 @@
       "q1": "Do we have to change how we use WhatsApp?",
       "a1": "No. WA Pro adds tools to WhatsApp Web or the desktop app. Your number, chats and contacts stay the same.",
       "q2": "Which plan should a busy seller pick?",
-      "a2": "Most teams that message customers every day start with Pro. It adds campaigns, scheduling, AI and reports.",
+      "a2": "If you message customers every day from one WhatsApp number, start with Pro. It adds larger bulk sends, a knowledge base for automatic replies, reports and 2,000 AI credits a month. With several numbers or colleagues, pick Business.",
       "q3": "Is WA Pro only for shops?",
-      "a3": "No. It fits any team with lots of WhatsApp conversations: shops, service businesses, sales teams, schools and communities.",
+      "a3": "No. It fits anyone with lots of WhatsApp conversations: solo sellers, shops, service businesses, sales teams, schools and communities.",
       "q4": "Can we connect our other tools?",
       "a4": "Yes, on Business. Plugins, webhooks and integration steps in Flows connect chats to your CRM, order system or automation platform. Pro includes Flows and Auto-forward without these integrations.",
       "q5": "How does the 14-day Pro trial work?",
-      "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. If you stay on Free afterward, your local contacts and templates remain on your device.",
+      "a5": "New workspaces include a 14-day free trial of Pro, unlocking cloud sync, cloud media, bulk campaigns, Flows, Auto-forward and 2,000 monthly AI credits. No card is needed. If you stay on Free afterward, your local contacts and templates remain on your device.",
       "q6": "How do monthly AI credits work?",
-      "a6": "Each plan includes a monthly AI credit allowance for reply suggestions, translation, and conversation analysis: 50 credits/month on Free, 2,000/month on Pro, and 10,000/month on Business. Each extra Business seat adds {credits, number} credits a month. Credits start again on the first day of each month (UTC).",
+      "a6": "Free includes 50 credits a month, Pro 2,000 and Business 10,000. Each extra Business seat adds {credits, number}. A translation uses 1 credit, a reply draft 3 and a chat analysis 5. An automatic AI reply uses 3, and 3 more for each flow it runs. Other AI functions use 1 to 5 credits each time. When the credits are used up, the AI functions stop until you upgrade or the next month starts; everything else keeps working. Credits start again on the first day of each month (UTC).",
       "q7": "Can we add more WhatsApp seats to Business?",
-      "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year and adds {credits, number} AI credits a month and {storage} of storage for the whole workspace. You can add seats at any time in billing."
+      "a7": "Yes. The Business plan includes 3 WhatsApp seats. Each extra seat costs {monthly} a month or {yearly} a year and adds {credits, number} AI credits a month and {storage} of storage for the whole workspace. You can add seats at any time in billing. Fewer seats apply from the next billing period."
     },
     "closing": {
       "title": "Start with the free plan",
@@ -319,7 +330,7 @@
     "trial": "{days}-day free trial",
     "comparison": {
       "title": "Compare Free, Pro, and Business",
-      "subtitle": "All plans run in Chrome and the desktop app. Upgrade or adjust seats anytime.",
+      "subtitle": "All plans run in Chrome and the desktop app. More seats count at once, fewer seats from the next billing period.",
       "featureCol": "Capability",
       "included": "Included",
       "notIncluded": "Not included",
@@ -331,24 +342,30 @@
         "credits": "{credits, number} / mo",
         "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
         "businessStorage": "10 GB, {storage} more per extra seat",
-        "freeBulk": "20 recipients, 3 sends a day"
+        "freeBulk": "20 recipients (10 without an account), 3 sends a day",
+        "freeAutoReply": "To try, within the 50 credits"
       },
       "rows": {
         "price": "Price (USD)",
         "trial": "Free trial",
         "seats": "WhatsApp seats",
         "aiCredits": "Monthly AI credits",
-        "storage": "Storage quota",
-        "localProductivity": "Local dashboard, contacts & templates",
+        "storage": "Cloud storage",
+        "localProductivity": "Contacts, tags and message templates",
         "cloudSync": "Cloud sync & cloud media library",
         "bulkCampaigns": "Bulk campaigns & scheduling",
         "teamPortal": "Team admin portal",
-        "pluginsWebhooks": "Plugins, webhooks, CRM & Flow integrations"
-      }
+        "pluginsWebhooks": "Plugins, webhooks and integrations",
+        "library": "Quick replies, knowledge base and to-dos",
+        "automation": "Flows and Auto-forward",
+        "reports": "Reports, call logs and chat analysis",
+        "aiAutoReply": "Automatic AI replies"
+      },
+      "choosePlan": "Plan to show"
     }
   },
   "footer": {
-    "description": "WA Pro helps small teams sell and support customers on WhatsApp.",
+    "description": "WA Pro helps solo sellers and small teams sell and support customers on WhatsApp.",
     "product": "Product",
     "company": "Company",
     "legal": "Legal",
@@ -360,31 +377,15 @@
   },
   "home": {
     "hero": {
-      "title": "Your team's WhatsApp, finally organized",
-      "lead": "WA Pro adds contacts, bulk messages, AI replies and follow-ups to WhatsApp Web, so a small team can answer every customer without losing track.",
+      "title": "All your WhatsApp customers, finally organized",
+      "lead": "WA Pro adds contacts, bulk messages, AI replies and follow-ups to WhatsApp Web. Work on your own or with a team, and always see who is waiting for a reply.",
       "note": "Free to install. Works in Chrome, or as a desktop app for Windows and macOS."
-    },
-    "apps": {
-      "title": "Use it in Chrome or on the desktop",
-      "intro": "Same features, same account. Pick whichever fits how your team works.",
-      "chrome": {
-        "title": "Chrome extension",
-        "body": "Adds WA Pro to WhatsApp Web in the browser you already use.",
-        "point1": "Installs in one click",
-        "point2": "Updates through the Chrome Web Store"
-      },
-      "desktop": {
-        "title": "Desktop app",
-        "body": "WhatsApp and WA Pro in their own window, with the extension built in. Handy for shared team computers.",
-        "point1": "Windows and macOS",
-        "point2": "Updates itself"
-      }
     },
     "steps": {
       "title": "Up and running in a few minutes",
       "one": {
         "title": "Install WA Pro",
-        "body": "Add it to Chrome or download the desktop app."
+        "body": "Add the extension to Chrome on your computer, or download the desktop app, which has it built in."
       },
       "two": {
         "title": "Open WhatsApp Web",
@@ -392,11 +393,16 @@
       },
       "three": {
         "title": "Start with your contacts",
-        "body": "Open WA Pro from WhatsApp Web's left rail to organize contacts, tags, and saved replies locally—or sign in to your workspace account to unlock cloud sync."
+        "body": "Open WA Pro from the left rail, tag your contacts and create message templates. You can start without an account."
       }
     },
     "teams": {
-      "title": "Made for teams that sell on WhatsApp",
+      "title": "For anyone who sells on WhatsApp",
+      "solo": {
+        "title": "Solo sellers",
+        "body": "Answer, quote and ship on your own, and still see who is waiting for a reply.",
+        "sample": "Hi! Your mugs are packed and go out this afternoon."
+      },
       "shops": {
         "title": "Online shops",
         "body": "Answer product questions fast, send restock alerts and follow up on abandoned orders.",
@@ -409,26 +415,14 @@
       },
       "sales": {
         "title": "Sales teams",
-        "body": "Tag leads by stage, schedule follow-ups and see who replied.",
+        "body": "Tag leads by stage and see which chats still wait for a reply.",
         "sample": "Hi Daniel, following up on Tuesday's quote. Any questions I can answer?"
-      },
-      "schools": {
-        "title": "Schools and agencies",
-        "body": "Message parents or clients in their own language and manage group members.",
-        "sample": "Dear parents, the class trip is on Friday. Please return the form by Wednesday."
       }
     },
     "closing": {
       "title": "Try it on your own chats",
-      "body": "Install for free. Upgrade when your team needs bulk messages, AI and workflows.",
-      "pricing": "Compare plans",
-      "privacy": "Contacts, templates and settings stay local in your browser on the Free plan, and sync across devices on Pro and Business."
-    },
-    "demo": {
-      "title": "See WA Pro inside WhatsApp Web",
-      "subtitle": "Watch how the left-rail workspace handles contacts, AI replies, and bulk follow-ups in seconds.",
-      "caption": "WA Pro · WhatsApp Web walkthrough",
-      "label": "Video walkthrough of WA Pro running in WhatsApp Web"
+      "body": "Free to install. Upgrade when you need larger bulk sends, more AI credits or automation.",
+      "pricing": "Compare plans"
     },
     "scene": {
       "label": "Example: WhatsApp Web with WA Pro in the left rail and side panel",
@@ -477,46 +471,59 @@
       "price": "₱1,450"
     },
     "features": {
-      "title": "Everything your chat list is missing",
-      "intro": "WA Pro integrates into WhatsApp Web's left rail and side panel, so your team keeps working where the customers already are.",
+      "title": "Reply, follow up and send from one place",
+      "intro": "WA Pro sits inside WhatsApp Web, so you keep working where your customers already are.",
       "replies": {
-        "title": "Smart replies and translation",
-        "body": "Get a suggested answer from the conversation and your knowledge base. Read and reply in any language.",
+        "title": "Reply in any language",
+        "body": "Translate messages both ways and let AI draft an answer from the conversation. You check it and send it.",
         "from": "Vocês entregam em Cebu no sábado?",
         "to": "Do you deliver to Cebu on Saturday?",
-        "translated": "Translated from Portuguese",
         "suggested": "Yes, we deliver to Cebu on Saturdays before 6 PM."
       },
       "bulk": {
-        "title": "Personal bulk messages",
-        "body": "Send to a list with each person's name, a photo or a catalog, on a schedule.",
+        "title": "Bulk messages with each name",
+        "body": "Send an update to customers who agreed to hear from you, with their name, a photo or a file, now or on a schedule.",
         "template": "Hi {name}, your favorite print is back in stock.",
         "scheduled": "Sends Tuesday at 09:00"
       },
       "contacts": {
         "title": "Contacts and tags",
-        "body": "Sort every customer by stage or interest. Import, export and pull members from groups.",
-        "tags": "VIP|New lead|Paid|Follow up|Wholesale|Cebu"
+        "body": "Sort customers by stage or interest. Import and export lists as CSV."
       },
       "workflows": {
-        "title": "Workflows",
-        "body": "Send chats to webhooks, n8n or Zoho CRM and bring the result back.",
-        "trigger": "New message",
-        "done": "Reply sent"
+        "title": "Automation",
+        "body": "Run several steps with Flows. On Business, connect other systems through an API or webhook."
       },
       "knowledge": {
         "title": "Knowledge base",
-        "body": "Save prices and policies once. Replies and AI use them every time.",
-        "q": "How long is delivery to Cebu?",
-        "a": "2 to 3 business days by courier.",
-        "source": "From your shipping policy"
+        "body": "Save prices and policies once and use them for quick and automatic replies."
       },
       "stats": {
-        "title": "Team dashboard",
-        "body": "See messages sent, replies, campaigns and call logs for each teammate.",
-        "label": "Replies this week",
-        "days": "Mon|Tue|Wed|Thu|Fri|Sat|Sun"
+        "title": "Reports",
+        "body": "See message numbers, send history and calls, and let AI sum up what customers ask."
+      },
+      "followUp": {
+        "title": "See who is still waiting",
+        "body": "The Today page lists the chats that need a reply and how long they have waited. Turn a message into a to-do on Pro.",
+        "listTitle": "Waiting for your reply",
+        "waiting": "25 min|2 h|1 d"
       }
+    },
+    "plans": {
+      "title": "Start free, pay when you grow",
+      "link": "Compare all plans",
+      "note": "Prices in US dollars, billed monthly. Yearly billing costs about 20% less."
+    },
+    "faq": {
+      "title": "Good to know before you install",
+      "q1": "Where is my data stored?",
+      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. Data such as contacts, templates, to-dos, call logs and files is then also stored on our servers, so your other devices can use it. Chat messages are stored on our servers too. In a Business workspace, the administrators can see the chats, contacts, call logs, to-dos and campaigns that members have synced.",
+      "q2": "What does the AI see?",
+      "a2": "When an AI function runs, such as translation, a reply draft, an automatic AI reply or chat analysis, the messages it needs are sent to our server and from there to an AI provider. AI functions need an account.",
+      "q3": "Can WhatsApp restrict my account?",
+      "a3": "It can. WA Pro is independent of WhatsApp, and WhatsApp may restrict accounts that send bulk or unwanted messages. No tool can rule that out. Write only to people who agreed to hear from you, and stop when they ask.",
+      "q4": "How do I cancel?",
+      "a4": "Cancel the renewal in billing whenever you like. Your plan stays active until the end of the period you paid for. After that you have the Free plan."
     }
   },
   "legal": {
@@ -674,5 +681,16 @@
         }
       ]
     }
+  },
+  "planBadge": {
+    "free": "All plans",
+    "pro": "Pro and Business",
+    "business": "Business"
+  },
+  "notFound": {
+    "metaTitle": "Page not found | WA Pro",
+    "title": "This page does not exist",
+    "body": "The link may be old or mistyped. These pages may help:",
+    "home": "Go to the home page"
   }
 }

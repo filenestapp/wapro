@@ -7,7 +7,7 @@ import {Menu, X} from 'lucide-react';
 import {useEffect, useState} from 'react';
 import LanguageSwitcher from './LanguageSwitcher';
 import BrandMark from './BrandMark';
-import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import InstallButton from './InstallButton';
 import {localePath} from '@/lib/locale-path';
 import {ADMIN_PORTAL_LOGIN_URL} from '@/lib/plans';
 
@@ -59,14 +59,7 @@ export default function Header() {
           >
             {t('signIn')}
           </a>
-          <a
-            href={CHROME_WEB_STORE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-primary btn-sm ml-2 whitespace-nowrap"
-          >
-            {t('install')}
-          </a>
+          <InstallButton className="btn-primary btn-sm ml-2 whitespace-nowrap" label={t('install')} icon={false} />
         </div>
 
         <button
@@ -107,10 +100,8 @@ export default function Header() {
             <LanguageSwitcher align="left" />
           </div>
           <div className="mt-4 grid gap-3">
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary">
-              {tCta('installExtension')}
-            </a>
-            <Link href={localePath(locale, 'download')} className="btn-secondary">
+            <InstallButton className="btn-primary" />
+            <Link href={localePath(locale, 'download')} className="btn-secondary touch:hidden">
               {tCta('downloadDesktop')}
             </Link>
             <a href={ADMIN_PORTAL_LOGIN_URL} className="btn-secondary">

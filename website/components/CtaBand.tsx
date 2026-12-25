@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import {useTranslations} from 'next-intl';
-import {Chrome, Monitor} from 'lucide-react';
+import {Monitor} from 'lucide-react';
 import type {ReactNode} from 'react';
-import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import InstallButton from './InstallButton';
 import {localePath} from '@/lib/locale-path';
 
 /** The closing band every marketing page ends with: both ways to get WA Pro. */
@@ -31,11 +31,8 @@ export default function CtaBand({
           <h2 id="closing-title" className="max-w-2xl text-h2 font-bold tracking-[-0.03em]">{title}</h2>
           <p className="mt-4 max-w-xl text-lead text-white/80">{body}</p>
           <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn min-h-[3.25rem] bg-white px-7 text-grape-700 hover:bg-grape-50">
-              <Chrome className="h-5 w-5" aria-hidden="true" />
-              {cta('installExtension')}
-            </a>
-            <Link href={localePath(locale, 'download')} className="btn min-h-[3.25rem] border border-white/40 px-7 text-white hover:border-white">
+            <InstallButton className="btn min-h-[3.25rem] bg-white px-7 text-grape-700 hover:bg-grape-50" />
+            <Link href={localePath(locale, 'download')} className="btn min-h-[3.25rem] border border-white/40 px-7 text-white hover:border-white touch:hidden">
               <Monitor className="h-5 w-5" aria-hidden="true" />
               {cta('downloadDesktop')}
             </Link>
@@ -45,6 +42,7 @@ export default function CtaBand({
               </Link>
             )}
           </div>
+          <p className="mt-4 hidden text-[0.9375rem] text-white/80 touch:block">{cta('computerNote')}</p>
           {children}
         </div>
       </div>

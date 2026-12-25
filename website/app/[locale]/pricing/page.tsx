@@ -2,8 +2,9 @@ import Link from 'next/link';
 import type {Metadata} from 'next';
 import {useTranslations} from 'next-intl';
 import {getTranslations, setRequestLocale} from 'next-intl/server';
-import {Monitor, Plus} from 'lucide-react';
+import {Monitor} from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
+import FaqList from '@/components/FaqList';
 import PricingPlans from '@/components/PricingPlans';
 import {createPageMetadata, localizedPageUrl} from '@/lib/seo';
 import {localePath} from '@/lib/locale-path';
@@ -90,22 +91,15 @@ function PricingContent({locale}: {locale: string}) {
         </p>
       </section>
 
-      <section className="mx-auto mt-24 max-w-6xl px-5 sm:px-8 lg:mt-32" aria-labelledby="faq-title">
+      <section id="faq" className="mx-auto mt-24 max-w-6xl scroll-mt-20 px-5 sm:px-8 lg:mt-32" aria-labelledby="faq-title">
         <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
           <h2 id="faq-title" className="text-h2 font-bold tracking-[-0.03em]">{t('faqTitle')}</h2>
-          <div className="space-y-3">
-            {faqs.map((n) => (
-              <details key={n} className="wa-details rounded-[1.25rem] border border-line bg-white px-5 shadow-tile sm:px-6">
-                <summary className="flex cursor-pointer list-none items-center justify-between gap-4 py-5 text-[1.0625rem] font-semibold">
-                  {t(`faq.q${n}`)}
-                  <span className="wa-chevron flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-paper text-grape-700">
-                    <Plus className="h-4 w-4" aria-hidden="true" />
-                  </span>
-                </summary>
-                <p className="wa-detail-content pb-5 pr-12 text-ink-soft">{t(`faq.a${n}`, {...EXTRA_SEAT_PRICES, ...EXTRA_SEAT_AMOUNTS})}</p>
-              </details>
-            ))}
-          </div>
+          <FaqList
+            items={faqs.map((n) => ({
+              question: t(`faq.q${n}`),
+              answer: t(`faq.a${n}`, {...EXTRA_SEAT_PRICES, ...EXTRA_SEAT_AMOUNTS}),
+            }))}
+          />
         </div>
       </section>
 

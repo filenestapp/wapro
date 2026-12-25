@@ -2,24 +2,49 @@
 
 import Link from 'next/link';
 import {useLocale, useTranslations} from 'next-intl';
-import {useState} from 'react';
+import {useEffect, useRef, useState} from 'react';
 import {Check, HardDrive, Minus, Sparkles, Users} from 'lucide-react';
-import {CHROME_WEB_STORE_URL} from '@/lib/seo';
+import InstallButton from './InstallButton';
 import {localePath} from '@/lib/locale-path';
-import {EXTRA_SEAT_AMOUNTS, EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan} from '@/lib/plans';
+import {EXTRA_SEAT_AMOUNTS, EXTRA_SEAT_PRICES, PLANS, registerUrl, type BillingInterval, type Plan, type PlanCode} from '@/lib/plans';
 
 export default function PricingPlans() {
   const t = useTranslations('pricing');
   const [interval, setBillingInterval] = useState<BillingInterval>('year');
+  const [changed, setChanged] = useState(false);
+  const groupRef = useRef<HTMLDivElement>(null);
+  const [pill, setPill] = useState<{left: number; width: number}>();
+
+  // The dark pill slides to the chosen period. Until it is measured the button has its own background.
+  useEffect(() => {
+    const group = groupRef.current;
+    if (!group) return;
+    const measure = () => {
+      const button = group.querySelector<HTMLElement>('[aria-pressed="true"]');
+      if (button) setPill({left: button.offsetLeft, width: button.offsetWidth});
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(group);
+    return () => observer.disconnect();
+  }, [interval]);
 
   return (
     <>
       <div className="flex justify-center">
         <div
+          ref={groupRef}
           role="group"
           aria-label={t('billing.label')}
-          className="inline-flex items-center gap-1 rounded-full border border-line bg-white p-1 shadow-tile"
+          className="relative inline-flex items-center gap-1 rounded-full border border-line bg-white p-1 shadow-tile"
         >
+          {pill && (
+            <span
+              className={`absolute inset-y-1 left-0 rounded-full bg-ink ${changed ? 'transition-[transform,width] duration-300 ease-out' : ''}`}
+              style={{width: pill.width, transform: `translateX(${pill.left}px)`}}
+              aria-hidden="true"
+            />
+          )}
           {(['month', 'year'] as const).map((value) => {
             const selected = interval === value;
             return (
@@ -27,9 +52,12 @@ export default function PricingPlans() {
                 key={value}
                 type="button"
                 aria-pressed={selected}
-                onClick={() => setBillingInterval(value)}
-                className={`inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-[0.9375rem] font-semibold transition-colors ${
-                  selected ? 'bg-ink text-white' : 'text-ink-soft hover:bg-grape-50 hover:text-grape-700'
+                onClick={() => {
+                  setChanged(true);
+                  setBillingInterval(value);
+                }}
+                className={`relative inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-[0.9375rem] font-semibold transition-colors ${
+                  selected ? `text-white ${pill ? '' : 'bg-ink'}` : 'text-ink-soft hover:text-grape-700'
                 }`}
               >
                 {value === 'month' ? t('billing.monthly') : t('billing.yearly')}
@@ -46,7 +74,7 @@ export default function PricingPlans() {
 
       <div className="mt-10 grid items-start gap-4 lg:grid-cols-3">
         {PLANS.map((plan) => (
-          <PlanCard key={plan.code} plan={plan} interval={interval} />
+          <PlanCard key={plan.code} plan={plan} interval={interval} changed={changed} />
         ))}
       </div>
 
@@ -55,7 +83,7 @@ export default function PricingPlans() {
   );
 }
 
-function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
+function PlanCard({plan, interval, changed}: {plan: Plan; interval: BillingInterval; changed: boolean}) {
   const t = useTranslations('pricing');
   const locale = useLocale();
   const isFree = plan.code === 'free';
@@ -78,7 +106,9 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
         : t('limits.seats', {count: plan.seats}),
     },
     {icon: Sparkles, text: t(plan.extraSeat ? 'limits.aiCreditsExtra' : 'limits.aiCredits', {count: plan.aiCreditsMonthly, extra: EXTRA_SEAT_AMOUNTS.credits})},
-    {icon: HardDrive, text: t(plan.extraSeat ? 'limits.storageExtra' : 'limits.storage', {size: plan.storage, extra: EXTRA_SEAT_AMOUNTS.storage})},
+    ...(plan.storage
+      ? [{icon: HardDrive, text: t(plan.extraSeat ? 'limits.storageExtra' : 'limits.storage', {size: plan.storage, extra: EXTRA_SEAT_AMOUNTS.storage})}]
+      : []),
   ];
 
   return (
@@ -95,7 +125,7 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
       </div>
       <p className="mt-2 min-h-[3.3em] text-ink-soft">{t(`${plan.code}.description`)}</p>
 
-      <p className="mt-6 flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums">
+      <p key={displayPrice} className={`mt-6 flex flex-wrap items-baseline gap-x-2 gap-y-1 tabular-nums ${changed ? 'swap-in' : ''}`}>
         <span className="font-display text-[3.25rem] font-bold leading-none tracking-[-0.04em]">${displayPrice}</span>
         <span className="text-ink-mute">{t('perMonth')}</span>
         {yearly && (
@@ -106,17 +136,10 @@ function PlanCard({plan, interval}: {plan: Plan; interval: BillingInterval}) {
 
       {plan.code === 'free' ? (
         <>
-          <a
-            href={CHROME_WEB_STORE_URL}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="btn-secondary mt-7 w-full"
-          >
-            {t('free.cta')}
-          </a>
+          <InstallButton className="btn-secondary mt-7 w-full" icon={false} />
           <Link
             href={localePath(locale, 'download')}
-            className="mt-3 text-center text-[0.9375rem] font-semibold text-grape-700 underline decoration-grape-200 decoration-2 underline-offset-4 hover:decoration-grape-600"
+            className="mt-3 text-center text-[0.9375rem] font-semibold text-grape-700 underline touch:hidden decoration-grape-200 decoration-2 underline-offset-4 hover:decoration-grape-600"
           >
             {t('free.altCta')}
           </Link>
@@ -165,6 +188,8 @@ type CellValue = {kind: 'bool'; value: boolean} | {kind: 'text'; text: string};
 function ComparisonMatrix({interval}: {interval: BillingInterval}) {
   const t = useTranslations('pricing');
   const tComp = useTranslations('pricing.comparison');
+  const [mobilePlan, setMobilePlan] = useState<PlanCode>('pro');
+  const [planChanged, setPlanChanged] = useState(false);
   const [freeCredits, proCredits] = PLANS.map((plan) => tComp('values.credits', {credits: plan.aiCreditsMonthly}));
 
   const proPrice =
@@ -203,7 +228,7 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     },
     {
       label: tComp('rows.storage'),
-      free: {kind: 'text', text: '100 MB'},
+      free: {kind: 'bool', value: false},
       pro: {kind: 'text', text: '2 GB'},
       business: {kind: 'text', text: tComp('values.businessStorage', EXTRA_SEAT_AMOUNTS)},
     },
@@ -222,6 +247,30 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
     {
       label: tComp('rows.bulkCampaigns'),
       free: {kind: 'text', text: tComp('values.freeBulk')},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.library'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.aiAutoReply'),
+      free: {kind: 'text', text: tComp('values.freeAutoReply')},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.automation'),
+      free: {kind: 'bool', value: false},
+      pro: {kind: 'bool', value: true},
+      business: {kind: 'bool', value: true},
+    },
+    {
+      label: tComp('rows.reports'),
+      free: {kind: 'bool', value: false},
       pro: {kind: 'bool', value: true},
       business: {kind: 'bool', value: true},
     },
@@ -265,7 +314,42 @@ function ComparisonMatrix({interval}: {interval: BillingInterval}) {
         <p className="mt-2 text-ink-soft">{tComp('subtitle')}</p>
       </div>
 
-      <div className="mt-8 overflow-x-auto rounded-[1.75rem] border border-line bg-white shadow-tile">
+      {/* Phones show one plan at a time instead of a table that scrolls sideways. */}
+      <div className="mt-8 md:hidden">
+        <div role="group" aria-label={tComp('choosePlan')} className="relative grid grid-cols-3 rounded-full border border-line bg-white p-1 shadow-tile">
+          <span
+            className="absolute inset-y-1 left-1 w-[calc((100%-0.5rem)/3)] rounded-full bg-ink transition-transform duration-300 ease-out"
+            style={{transform: `translateX(${PLANS.findIndex(({code}) => code === mobilePlan) * 100}%)`}}
+            aria-hidden="true"
+          />
+          {PLANS.map(({code}) => (
+            <button
+              key={code}
+              type="button"
+              aria-pressed={mobilePlan === code}
+              onClick={() => {
+                setPlanChanged(true);
+                setMobilePlan(code);
+              }}
+              className={`relative min-h-11 rounded-full px-2 text-[0.9375rem] font-semibold transition-colors ${
+                mobilePlan === code ? 'text-white' : 'text-ink-soft'
+              }`}
+            >
+              {t(`${code}.name`)}
+            </button>
+          ))}
+        </div>
+        <dl className="mt-4 divide-y divide-line rounded-[1.75rem] border border-line bg-white px-5 shadow-tile">
+          {rows.map((row) => (
+            <div key={row.label} className="flex items-center justify-between gap-5 py-3.5 text-[0.9375rem]">
+              <dt className="font-medium text-ink-soft">{row.label}</dt>
+              <dd key={mobilePlan} className={`relative max-w-[55%] shrink-0 text-right ${planChanged ? 'swap-in' : ''}`}>{renderCell(row[mobilePlan])}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+
+      <div className="relative mt-8 hidden overflow-x-auto rounded-[1.75rem] border border-line bg-white shadow-tile md:block">
         <table className="w-full min-w-[38rem] border-collapse text-left text-[0.9375rem]">
           <thead>
             <tr className="border-b border-line bg-paper/70">

@@ -3,7 +3,6 @@ import type {Metadata} from 'next';
 import {useTranslations} from 'next-intl';
 import {getTranslations, setRequestLocale} from 'next-intl/server';
 import {
-  Chrome,
   Eye,
   KeyRound,
   ListPlus,
@@ -15,7 +14,8 @@ import {
   UserRound,
 } from 'lucide-react';
 import CtaBand from '@/components/CtaBand';
-import {CHROME_WEB_STORE_URL, createPageMetadata} from '@/lib/seo';
+import PlanBadge from '@/components/PlanBadge';
+import {createPageMetadata} from '@/lib/seo';
 import {localePath} from '@/lib/locale-path';
 
 export const dynamic = 'force-static';
@@ -56,19 +56,18 @@ const controls = [
 
 function PluginsContent({locale}: {locale: string}) {
   const t = useTranslations('plugins');
-  const cta = useTranslations('homeCta');
 
   return (
     <>
       <section className="mx-auto grid max-w-6xl grid-cols-1 items-center gap-12 px-5 pb-20 pt-16 sm:px-8 lg:grid-cols-[1.1fr_1fr] lg:gap-14 lg:pb-28 lg:pt-24">
         <div>
+          <PlanBadge plan="business" className="mb-5" />
           <h1 className="text-[clamp(2.4rem,1.6rem+2.2vw,3.5rem)] font-bold leading-[1.02] tracking-[-0.035em]">{t('title')}</h1>
           <p className="mt-6 max-w-[36rem] text-lead text-ink-soft">{t('lead')}</p>
           <div className="mt-9 flex flex-col gap-3 sm:flex-row">
-            <a href={CHROME_WEB_STORE_URL} target="_blank" rel="noopener noreferrer" className="btn-primary min-h-[3.25rem] px-7">
-              <Chrome className="h-5 w-5" aria-hidden="true" />
-              {cta('installExtension')}
-            </a>
+            <Link href={localePath(locale, 'pricing')} className="btn-primary min-h-[3.25rem] px-7">
+              {t('seeBusiness')}
+            </Link>
             <Link href={localePath(locale, 'features')} className="btn-secondary min-h-[3.25rem] px-7">
               {t('seeFeatures')}
             </Link>
