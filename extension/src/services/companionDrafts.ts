@@ -1,4 +1,5 @@
 import { getCurrentDatabase } from '../utils/database';
+import { continues, hasLines } from '../utils/sameNote';
 
 /** A setting that stays on this device. */
 export const COMPANION_DRAFTS_KEY = 'companionDrafts';
@@ -29,14 +30,11 @@ async function change(edit: (drafts: Drafts) => void): Promise<void> {
   });
 }
 
-/** Whole lines, because "no" in "not interested" is another note. */
-const hasLines = (text: string, lines: string): boolean => `\n${text}\n`.includes(`\n${lines}\n`);
-
 /** The same text is not kept twice, also when more was typed after it. */
 function leave(left: Drafts['left'], contactId: string, text: string): void {
   const [before, now] = [left[contactId]?.trim(), text.trim()];
   if (!now || (before && hasLines(before, now))) return;
-  left[contactId] = !before || now.startsWith(before) || hasLines(now, before) ? text : `${left[contactId]}\n${text}`;
+  left[contactId] = !before || continues(now, before) || hasLines(now, before) ? text : `${left[contactId]}\n${text}`;
 }
 
 export const keepDraft = (contactId: string, text: string) => change(({ typing }) => { typing[contactId] = text; });

@@ -19,6 +19,7 @@ describe('chat companion in the panel', () => {
   let sent: Array<[string, any, unknown]>
   let mayOpen: boolean
   let mayEdit: boolean
+  let mayFollowUp: Record<string, boolean>
   let getContact: ReturnType<typeof vi.fn>
   let companion: ChatCompanionService
   const last = (type = 'COMPANION_DATA') => sent.filter(([name]) => name === type).at(-1)
@@ -27,17 +28,18 @@ describe('chat companion in the panel', () => {
     sent = []
     mayOpen = true
     mayEdit = true
+    mayFollowUp = { todolist: true, 'todolist:create': true, 'todolist:update': true }
     getContact = vi.fn(async (id: string) => info(id, 'New person'))
     companion = new ChatCompanionService({
       send: (type, payload, requestId) => sent.push([type, payload, requestId]),
       getContact: getContact as any,
-      mayOpen: () => mayOpen,
-      mayEdit: () => mayEdit,
+      may: right => (right === 'contacts' ? mayOpen : right === 'contacts:update' ? mayOpen && mayEdit : !!mayFollowUp[right]),
     })
     await initializeDatabase('companion-test')
     await getCurrentDatabase().contacts.clear()
     await getCurrentDatabase().customTags.clear()
     await getCurrentDatabase().settings.delete(COMPANION_DRAFTS_KEY)
+    await getCurrentDatabase().todos.clear()
     await dbUtils.addContact({ id: ANA, contactInfo: info(ANA, 'Ana'), customData: { customTags: ['VIP'], notes: 'likes blue' } } as any)
     await dbUtils.addContact({ id: BEN, contactInfo: info(BEN, 'Ben'), customData: { customTags: [], notes: '' } } as any)
     await dbUtils.addCustomTag({ name: 'VIP', color: '#FF0000' } as any)
@@ -150,10 +152,13 @@ describe('chat companion in the panel', () => {
     expect(last()![1].notes).toBe('likes blue')
   })
 
-  it('gives the collapsed companion the tags only', async () => {
+  it('gives the collapsed companion only the tags and the next time', async () => {
+    await getCurrentDatabase().todos.clear()
+    await dbUtils.addTodo({ id: 'next', title: 'Call', completed: false, contactIds: [ANA], dueDate: new Date(1000) } as any)
     companion.open(ANA, 'r1', true)
     await vi.waitFor(() => expect(last()).toBeDefined())
-    expect(last()![1]).toMatchObject({ tags: [{ name: 'VIP' }], name: '', phone: '', notes: '', knownTags: [] })
+    expect(last()![1]).toMatchObject({ tags: [{ name: 'VIP' }], name: '', phone: '', notes: '', knownTags: [], followUps: [{ id: 'next', title: '', due: 1000 }] })
+    await getCurrentDatabase().todos.clear()
   })
 
   it('has no name or number for what is only an ID', async () => {
@@ -284,7 +289,7 @@ describe('chat companion in the panel', () => {
     const start = () => {
       companion.close()
       companion = new ChatCompanionService({
-        send: (type, payload, requestId) => sent.push([type, payload, requestId]), getContact: getContact as any, mayOpen: () => mayOpen, mayEdit: () => mayEdit,
+        send: (type, payload, requestId) => sent.push([type, payload, requestId]), getContact: getContact as any, may: right => (right === 'contacts' ? mayOpen : mayEdit),
       })
       sent = []
       companion.open(BEN, 'new')
@@ -392,6 +397,20 @@ describe('chat companion in the panel', () => {
       expect(await shown()).toBe('not interested\nno\ninterested')
     })
 
+    it('keeps both when the new one only begins with the same letters', async () => {
+      const left = async (text: string) => {
+        await companion.draft({ contactId: ANA, text })
+        start()
+        return shown()
+      }
+      expect(await left('no')).toBe('no')
+      expect(await left('not interested')).toBe('no\nnot interested')
+      expect(await left('  call again')).toBe('no\nnot interested\n  call again')
+      expect(await left('  call again')).toBe('no\nnot interested\n  call again')
+      // Everything that was left is in it already.
+      expect(await left('Monday\nno\nnot interested\ncall again')).toBe('Monday\nno\nnot interested\ncall again')
+    })
+
     it('waits without the right to edit or to open the contacts', async () => {
       await companion.draft({ contactId: ANA, text: 'typ' })
       mayEdit = false
@@ -449,6 +468,146 @@ describe('chat companion in the panel', () => {
       const plan = planSettingsSync([], [draft])
       expect(JSON.stringify(plan)).not.toContain(COMPANION_DRAFTS_KEY)
       expect(JSON.stringify(planSettingsSync([draft], []))).not.toContain(COMPANION_DRAFTS_KEY)
+    })
+  })
+
+  describe('reminders', () => {
+    const todos = () => getCurrentDatabase().todos.toArray()
+    const add = (more: object) => dbUtils.addTodo({ title: 'Call', completed: false, contactIds: [ANA], ...more } as any)
+
+    it('tells about the open to-dos of this customer, the next one first', async () => {
+      await add({ id: 'none' })
+      await add({ id: 'late', dueDate: new Date(2000) })
+      await add({ id: 'soon', dueDate: new Date(1000), autoExecute: true })
+      await add({ id: 'done', completed: true })
+      await add({ id: 'other', contactIds: [BEN] })
+      companion.open(ANA, 'r')
+      await vi.waitFor(() => expect(last()).toBeDefined())
+      expect(last()![1].followUps).toEqual([
+        { id: 'soon', title: 'Call', due: 1000, automatic: true }, { id: 'late', title: 'Call', due: 2000 }, { id: 'none', title: 'Call' },
+      ])
+      await dbUtils.updateTodo('late', { completed: true } as any)
+      await vi.waitFor(() => expect(last()![1].followUps).toHaveLength(2))
+    })
+
+    it('creates, changes, completes and opens again, and counts', async () => {
+      const due = Date.now() + 60_000
+      await companion.save({ contactId: ANA, followUp: { id: 'new', isNew: true, title: ' Ask ', due } }, 1)
+      const [todo] = await todos()
+      expect(todo).toMatchObject({ title: 'Ask', completed: false, contactIds: [ANA], dueDate: new Date(due) })
+      await vi.waitFor(() => expect(last('TODO_BADGE_UPDATE')![1]).toEqual({ pendingCount: 1, overdueCount: 0 }))
+      await companion.save({ contactId: ANA, followUp: { id: todo.id, due: due + 5 } }, 2)
+      expect(await todos()).toMatchObject([{ title: 'Ask', dueDate: new Date(due + 5) }])
+      await companion.save({ contactId: ANA, followUp: { id: todo.id, completed: true } }, 3)
+      expect(await todos()).toMatchObject([{ completed: true, title: 'Ask', dueDate: new Date(due + 5) }])
+      await vi.waitFor(() => expect(last('TODO_BADGE_UPDATE')![1].pendingCount).toBe(0))
+      await companion.save({ contactId: ANA, followUp: { id: todo.id, completed: false } }, 4)
+      expect(await todos()).toMatchObject([{ completed: false }])
+      expect(sent.filter(([type]) => type === 'COMPANION_SAVED').every(([, answer]) => answer.success)).toBe(true)
+    })
+
+    it('neither tells nor saves without the right', async () => {
+      await add({ id: 'one' })
+      mayFollowUp = { 'todolist:create': true, 'todolist:update': true }
+      companion.open(ANA, 'r')
+      await vi.waitFor(() => expect(last()).toBeDefined())
+      expect(last()![1].followUps).toBeUndefined()
+      await companion.save({ contactId: ANA, followUp: { id: 'new', isNew: true, title: 'x', due: 5 } }, 1)
+      await companion.save({ contactId: ANA, followUp: { id: 'one', completed: true } }, 2)
+      expect(await todos()).toMatchObject([{ id: 'one', completed: false }])
+      expect(last('TODO_BADGE_UPDATE')).toBeUndefined()
+    })
+
+    it('has a right for a new one and another for a change', async () => {
+      await add({ id: 'one' })
+      const create = () => companion.save({ contactId: ANA, followUp: { id: 'new', isNew: true, title: 'x', due: 5 } }, 1)
+      const change = () => companion.save({ contactId: ANA, followUp: { id: 'one', title: 'y' } }, 2)
+      mayFollowUp['todolist:create'] = false
+      await create()
+      expect(last('COMPANION_SAVED')![1].code).toBe('NO_PERMISSION')
+      await change()
+      expect(last('COMPANION_SAVED')![1].success).toBe(true)
+      mayFollowUp = { todolist: true, 'todolist:create': true }
+      await create()
+      expect(last('COMPANION_SAVED')![1].success).toBe(true)
+      await change()
+      expect(last('COMPANION_SAVED')![1].code).toBe('NO_PERMISSION')
+    })
+
+    it.each([true, undefined])('asks for the right again before it writes (new: %s)', async isNew => {
+      if (!isNew) await add({ id: 'one' })
+      const get = vi.spyOn(getCurrentDatabase().todos, 'get').mockImplementationOnce((async () => {
+        mayFollowUp = {}
+        return isNew ? undefined : { id: 'one', title: 'Call', contactIds: [ANA] }
+      }) as any)
+      await companion.save({ contactId: ANA, followUp: { id: 'one', isNew, title: 'x', due: 5 } }, 1)
+      expect(get).toHaveBeenCalled()
+      expect(last('COMPANION_SAVED')![1].code).toBe('NO_PERMISSION')
+      get.mockRestore()
+      expect((await todos()).map(({ title }) => title)).toEqual(isNew ? [] : ['Call'])
+    })
+
+    it('saves a new one once, also when it is sent again', async () => {
+      const followUp = { id: 'new', isNew: true, title: 'Ask', due: 5000 }
+      await Promise.all([1, 2].map(id => companion.save({ contactId: ANA, followUp }, id)))
+      await companion.save({ contactId: ANA, followUp: { ...followUp, title: 'Ask again' } }, 3)
+      expect(await todos()).toMatchObject([{ id: 'new', title: 'Ask again' }])
+      await companion.save({ contactId: BEN, followUp }, 4)
+      expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      expect(await todos()).toMatchObject([{ title: 'Ask again', contactIds: [ANA] }])
+    })
+
+    it('does not change one that was completed elsewhere, and opens no automatic one again', async () => {
+      await add({ id: 'done', completed: true, dueDate: new Date(1000) })
+      await add({ id: 'auto', completed: true, autoExecute: true, dueDate: new Date(1000) })
+      await add({ id: 'ran', completed: true, autoExecute: true, executed: true })
+      const save = async (followUp: any) => {
+        await companion.save({ contactId: ANA, followUp }, 1)
+        return last('COMPANION_SAVED')![1].success
+      }
+      expect(await save({ id: 'done', due: 5000 })).toBe(false)
+      expect(await save({ id: 'auto', completed: false })).toBe(false)
+      expect(await save({ id: 'ran', completed: false })).toBe(true)
+      expect((await todos()).map(({ id, completed }) => [id, completed])).toEqual([['auto', true], ['done', true], ['ran', false]])
+      expect(await save({ id: 'done', completed: false })).toBe(true)
+    })
+
+    it.each(['right', 'cover'])('sends no number without the %s', async why => {
+      // The tests before this one can still count.
+      await new Promise(resolve => setTimeout(resolve, 50))
+      sent = []
+      if (why === 'cover') setCover('SEAT_DISABLED')
+      else mayFollowUp = {}
+      const badge = () => sent.filter(([type]) => type === 'TODO_BADGE_UPDATE')
+      await (companion as any).updateBadge(true)
+      expect(badge()).toHaveLength(0)
+      setCover(null)
+      mayFollowUp = { todolist: true }
+      await (companion as any).updateBadge(true)
+      expect(badge()).toHaveLength(1)
+    })
+
+    it('does not touch a to-do of somebody else and not the time of an automatic one', async () => {
+      await add({ id: 'bens', contactIds: [BEN] })
+      await add({ id: 'auto', autoExecute: true, dueDate: new Date(1000) })
+      await companion.save({ contactId: ANA, followUp: { id: 'bens', completed: true } }, 1)
+      expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      await companion.save({ contactId: ANA, followUp: { id: 'auto', due: 5000 } }, 2)
+      expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      expect((await todos()).find(({ id }) => id === 'auto')!.dueDate).toEqual(new Date(1000))
+      expect((await todos()).every(({ completed }) => !completed)).toBe(true)
+    })
+
+    it('counts a reminder that gets due by itself', async () => {
+      const now = Date.now()
+      await add({ id: 'one', dueDate: new Date(now + 20_000) })
+      vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now })
+      const timed = new ChatCompanionService({ send: (type, payload, id) => sent.push([type, payload, id]), getContact: getContact as any, may: () => true })
+      timed.open(ANA, 'r')
+      vi.advanceTimersByTime(30_000)
+      await vi.waitFor(() => expect(last('TODO_BADGE_UPDATE')![1]).toEqual({ pendingCount: 1, overdueCount: 1 }))
+      timed.close()
+      vi.useRealTimers()
     })
   })
 

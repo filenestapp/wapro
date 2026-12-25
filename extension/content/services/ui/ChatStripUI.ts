@@ -188,6 +188,15 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
         customerBtn.addEventListener('click', () => companion.open());
         left.appendChild(customerBtn);
       }
+
+      const next = companion.getNextFollowUp(this.chatId);
+      if (next) {
+        const followUp = document.createElement('span');
+        followUp.className = 'wa-pro-meta';
+        followUp.classList.toggle('is-urgent', next.late);
+        followUp.textContent = t('stripFollowUp').replace('{0}', () => next.text);
+        left.appendChild(followUp);
+      }
     }
 
     const status = getContractStatus(this.customData?.ced);
