@@ -140,12 +140,8 @@ const allOperations = (): Record<string, Record<string, Send>> => {
     media: {
       ...media,
       create: ({ id }) => cloud.media.createOnce(id),
-      delete: async ({ id, deletedAt }) => {
-        const still = sameAccount();
-        await cloud.media.get(id);
-        still();
-        return cloud.media.delete(id, deletedAt);
-      },
+      // Without a look first: the server answers for an entry that it does not have.
+      delete: ({ id, deletedAt }) => cloud.media.delete(id, deletedAt),
       incrementUsageCount: ({ id, ...counts }) => media.update({ id, payload: counts }),
       bulkUpsert: bulk('media', 'media', media => cloud.media.bulkUpsert(media)),
     },

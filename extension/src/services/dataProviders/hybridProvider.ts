@@ -139,7 +139,8 @@ export class HybridDataProvider implements DataProvider {
     payload?: any,
     { owner = presentOwner(), whenOff }: SendOptions = {}
   ): Promise<void> {
-    const change = { ...owner, operationType, entityType, entityId };
+    // The time is taken here, because a request can fail after a newer change was queued.
+    const change = { ...owner, operationType, entityType, entityId, timestamp: syncQueue.nextTimestamp() };
     const wasDeleted = watchDeletion(owner.account, entityType, entityId);
     const wait = (lastError: string, refused = false, rest = payload) => {
       // The record can be here again, for example from WhatsApp. The change is not about that one.
@@ -153,7 +154,6 @@ export class HybridDataProvider implements DataProvider {
         ...change,
         id: authService.generateUniqueId('syncQueue'),
         operation: queued,
-        timestamp: Date.now(),
         lastError,
         refused
       }, rest);
@@ -187,6 +187,7 @@ export class HybridDataProvider implements DataProvider {
       return;
     }
 
+    const sendingEnds = syncQueue.sendingStarts({ ...change, payload });
     try {
       await operation();
       if (operationType === 'delete') await syncQueue.dropOlder(change);
@@ -202,6 +203,8 @@ export class HybridDataProvider implements DataProvider {
       }
       // 同步失败，加入队列（包含payload用于恢复）
       await wait(errorText(error), isRefused(error), onlyRefused(payload, error));
+    } finally {
+      sendingEnds();
     }
   }
 
@@ -527,7 +530,7 @@ export class HybridDataProvider implements DataProvider {
         const queueId = authService.generateUniqueId('syncQueue');
         const operation = () => todoSyncManager.sendDeletion(id, user);
         await syncQueue.addToQueue(
-          { id: queueId, database, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: Date.now() },
+          { id: queueId, database, operation, operationType: 'delete', entityType: 'todo', entityId: id, timestamp: syncQueue.nextTimestamp() },
           { id, user }
         );
         await localDataProvider.todos.delete(id);
