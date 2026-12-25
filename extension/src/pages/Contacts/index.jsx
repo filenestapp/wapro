@@ -8,6 +8,7 @@ import { useNotification } from '../../contexts/NotificationContext';
 import Modal from '../../components/ui/Modal';
 
 // Import custom hooks
+import { useChatsKnown } from '../../hooks/useChatsKnown';
 import { useContacts } from './hooks/useContacts';
 import { useCustomTags } from './hooks/useCustomTags';
 import { useWhatsAppLabels } from './hooks/useWhatsAppLabels';
@@ -364,6 +365,25 @@ const Contacts = ({ onPageChange }) => {
     window.addEventListener(CONTACTS_CHANGED_EVENT, reload);
     return () => window.removeEventListener(CONTACTS_CHANGED_EVENT, reload);
   }, [setContacts]);
+
+  // People that the import did not add
+  const [importing, setImporting] = useState(false);
+  const chatsKnown = useChatsKnown();
+  // While WhatsApp still loads the chats, nobody can say that the user has never written to them.
+  const notImported = loading || !chatsKnown ? 0 : contactService.notImported(contacts).length;
+  const importOthers = async () => {
+    setImporting(true);
+    try {
+      await contactService.importOthers();
+      setContacts(await contactService.list());
+      setShowOthers(true);
+    } catch (error) {
+      debugLogger.error('Failed to import the other contacts:', error);
+      showAlert({ title: t('error'), message: t('failedToSyncWhatsAppContacts'), type: 'error' });
+    } finally {
+      setImporting(false);
+    }
+  };
 
   // Handler functions
   // The page can be older than the stored contact, and saving would undo what others changed.
@@ -805,6 +825,15 @@ const Contacts = ({ onPageChange }) => {
         </div>
 
         <OtherContactsNotice count={othersCount} showing={showOthers} onChange={setShowOthers} className="px-6 pb-2" />
+        {canSyncContacts && notImported > 0 && (
+          <p className="px-6 pb-2 text-xs text-gray-600 dark:text-gray-300">
+            {t('ocNotImported', { count: notImported })} {t('ocWho')}{' '}
+            <button type="button" disabled={importing} onClick={importOthers}
+              className="font-medium text-[#4A2BC9] underline disabled:opacity-50 dark:text-[#B9A8FF]">
+              {t('ocImport')}
+            </button>
+          </p>
+        )}
 
         {showBatchOperations && (
           <div className="px-6 pb-2">

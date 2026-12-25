@@ -17,10 +17,11 @@ import whatsappService from '../../src/services/whatsapp';
 import { switchUserDatabase } from '../../src/utils/database';
 
 const t = (key, values) => (values?.count === undefined ? key : `${key}(${values.count})`);
+const hasOperation = vi.fn(() => true);
 const notification = { showAlert: vi.fn(), showConfirm: vi.fn() };
 vi.mock('../../src/hooks/useTranslation', () => ({ useTranslation: () => ({ t }) }));
 vi.mock('../../src/contexts/NotificationContext', () => ({ useNotification: () => notification }));
-vi.mock('../../src/contexts/ExtensionPermissionContext', () => ({ useExtensionPermissions: () => ({ hasOperation: () => true }) }));
+vi.mock('../../src/contexts/ExtensionPermissionContext', () => ({ useExtensionPermissions: () => ({ hasOperation }) }));
 
 const contact = (id, name, info = {}) => ({ id, contactInfo: { id, name, serverName: 'Personal', ...info }, customData: {} });
 const people = [contact('1@lid', 'Ann', { hasChat: true }), contact('2@lid', 'Member One'), contact('3@lid', 'Member Two')];
@@ -31,7 +32,7 @@ beforeEach(() => {
   switchUserDatabase('other-contacts');
   setChatsKnown(true);
 });
-afterEach(() => { cleanup(); setChatsKnown(false); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); setChatsKnown(false); hasOperation.mockImplementation(() => true); vi.restoreAllMocks(); });
 
 const switchesToThemAndBack = async () => {
   expect(await screen.findByText('ocHidden(2)')).toBeVisible();
@@ -184,4 +185,32 @@ it('the list of flows says that a due flow for everybody waits for the chats', a
   } finally {
     vi.useRealTimers();
   }
+});
+
+it('the contacts page says how many were not imported, and imports and shows them with one click', async () => {
+  const [ann, ...members] = people;
+  contactService.list.mockResolvedValue([ann]);
+  // A reading that began before the click can still name them.
+  vi.spyOn(contactService, 'notImported').mockImplementation(saved => members.filter(({ id }) => !saved.some(each => each.id === id)));
+  vi.spyOn(contactService, 'importOthers').mockImplementation(async () => { contactService.list.mockResolvedValue([ann, ...members]); });
+  render(<Contacts />);
+  expect(await screen.findByText(/^ocNotImported\(2\)/)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'ocImport' }));
+  expect(await screen.findByText('Member One')).toBeVisible();
+  expect(screen.queryByText(/^ocNotImported/)).toBeNull();
+});
+
+it('the contacts page says nothing about them until the chats are known, or without the permission to sync', async () => {
+  vi.spyOn(contactService, 'notImported').mockReturnValue(people.slice(1));
+  setChatsKnown(false);
+  render(<Contacts />);
+  await screen.findByText('Ann');
+  expect(screen.queryByText(/^ocNotImported/)).toBeNull();
+  act(() => setChatsKnown(true));
+  expect(screen.getByText(/^ocNotImported\(2\)/)).toBeVisible();
+  cleanup();
+  hasOperation.mockImplementation(operation => operation !== 'contacts:sync');
+  render(<Contacts />);
+  await screen.findByText('Ann');
+  expect(screen.queryByText(/^ocNotImported/)).toBeNull();
 });

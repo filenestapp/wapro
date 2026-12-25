@@ -88,6 +88,8 @@ it('a CSV message has what only the other ID of the person has, and is not sent 
   await db.contacts.update(other.id, { 'contactInfo.isContactBlocked': true });
   invalidateContactCache();
   whatsappService.request.mockClear();
+  // Also before the page has read the contacts again.
+  await expect(page.send(contact, 'Hi', 'text', null, null, null, async () => {})).rejects.toThrow();
   window.dispatchEvent(new Event('contacts:changed'));
   await waitFor(() => expect(screen.getByRole('checkbox', { name: /Ana/ })).toBeDisabled());
   await expect(page.send(contact, 'Hi', 'text', null, null, null, async () => {})).rejects.toThrow();

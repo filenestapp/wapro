@@ -1,11 +1,11 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { contactService } from '../../../services/contactService';
-import { isOwnContact } from '../../../utils/ownContacts';
+import { isOwnContact, typedNames } from '../../../utils/ownContacts';
 import { campaignService } from '../../../services/campaignService';
 import { authService } from '../../../services/authService';
 import { getFilteredContact } from '../../../utils/common';
-import { parseContent, selectRandomText } from '../../../utils/functions';
+import { GetDisplayNameFromContact, parseContent, selectRandomText } from '../../../utils/functions';
 import { watchCampaignDeletion } from '../../../services/deletedCampaign';
 import { captureBulkSession } from '../../../services/bulkDispatchSession';
 import { countUnconfirmed, hasWaiting, DEVICE_OFFLINE, isOffline, WHATSAPP_NOT_ANSWERING } from '../../../services/campaignResults';
@@ -60,8 +60,11 @@ export const useCsvOperations = (contacts, groups, selectedContacts, setSelected
   }, []);
 
   // Helper function to create contact from phone (from backup)
-  const createContactFromPhone = useCallback(async (normalizedPhone, displayName) => {
+  const createContactFromPhone = useCallback(async (normalizedPhone, typedName) => {
     const contactId = `${normalizedPhone}@c.us`;
+    // WhatsApp can know the name of somebody that the import left out.
+    const known = contactService.notImported().find(({ id, contactInfo }) => id === contactId || contactInfo?.duplicateIds?.includes(contactId));
+    const displayName = typedNames({ name: typedName }).name || typedNames({ name: GetDisplayNameFromContact(known?.contactInfo, '') }).name || typedName;
 
     const contactPayload = {
       id: contactId,

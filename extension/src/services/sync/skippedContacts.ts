@@ -1,4 +1,5 @@
 import { getCurrentDatabase } from '../../utils/database';
+import { currentAccount } from '../currentAccount';
 import type { WAContact } from '../../types/whatsapp';
 
 /**
@@ -7,24 +8,24 @@ import type { WAContact } from '../../types/whatsapp';
  * read again anyway. By account and WhatsApp number.
  */
 const skipped = new Map<string, Map<string, WAContact>>();
-const keyOf = (account: string) => `${account}|${getCurrentDatabase()?.name}`;
+/** Taken when an import or a sync starts: the user can change the account or the number meanwhile. */
+export const skippedKey = (): string => `${currentAccount()}|${getCurrentDatabase()?.name}`;
 
-export function noteSkipped(account: string, contact: WAContact): void {
-  const key = keyOf(account);
+export function noteSkipped(key: string, contact: WAContact): void {
   if (!skipped.has(key)) skipped.set(key, new Map());
   skipped.get(key)!.set(contact.id, contact);
 }
 
-export const skippedOf = (account: string): WAContact[] => [...skipped.get(keyOf(account))?.values() ?? []];
+export const skippedOf = (key: string): WAContact[] => [...skipped.get(key)?.values() ?? []];
 
 /** WhatsApp has reported the contacts again: the older name must not replace the one that is saved now. */
-export function updateSkipped(account: string, contacts: WAContact[]): void {
-  const noted = skipped.get(keyOf(account));
+export function updateSkipped(key: string, contacts: WAContact[]): void {
+  const noted = skipped.get(key);
   if (noted?.size) for (const contact of contacts) if (noted.has(contact.id)) noted.set(contact.id, contact);
 }
 
 /** The cloud has it. Not if it was noted again meanwhile. */
-export function forgetSkipped(account: string, contact: WAContact): void {
-  const noted = skipped.get(keyOf(account));
+export function forgetSkipped(key: string, contact: WAContact): void {
+  const noted = skipped.get(key);
   if (noted?.get(contact.id) === contact) noted.delete(contact.id);
 }

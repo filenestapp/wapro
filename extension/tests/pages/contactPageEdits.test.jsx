@@ -21,6 +21,7 @@ let stored;
 let sent;
 let lastOptions;
 const contactService = {
+  notImported: () => [],
   get: async key => stored[key] ?? null,
   list: async () => Object.values(stored),
   refresh: vi.fn(),
@@ -134,8 +135,8 @@ describe('a person who is only here because WhatsApp reported them', () => {
     expect(contactService.create.mock.calls[0][0]).toMatchObject({ id, contactInfo: { name: 'Anna', isManual: true } });
   });
 
-  it('is added by a CSV file that has only the name and the number', async () => {
-    const { result } = renderHook(() => useCsvOperations([reported], contactService, vi.fn(), vi.fn(), t));
+  it.each([['saved', [reported], []], ['not imported', [], [reported]]])('is added by a CSV file that has only the name and the number: %s', async (_name, saved, left) => {
+    const { result } = renderHook(() => useCsvOperations(saved, { ...contactService, notImported: () => left }, vi.fn(), vi.fn(), t));
     const file = new File(['Name,Phone\nAnna,6580001111'], 'a.csv', { type: 'text/csv' });
     act(() => result.current.handleCsvUpload({ target: { files: [file], value: '' } }));
     await waitFor(() => expect(result.current.showCsvConfirm).toBe(true));

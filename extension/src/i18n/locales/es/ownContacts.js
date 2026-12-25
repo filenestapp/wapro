@@ -9,4 +9,6 @@ export default {
   ocFlowWho: "No lo reciben los miembros de grupos sin ningún contacto, las personas bloqueadas ni los contactos de spam. Hay contacto si la persona está guardada, la añadiste a mano, has chateado con ella o tiene una nota, etiqueta, cumpleaños o similar.",
   ocFlowLoading: "WhatsApp todavía está cargando los chats. Este número cambiará.",
   ocChatsLoading: "WhatsApp todavía está cargando los chats. Puede que esta lista aún no esté completa.",
+  ocNotImported: "Sin importar de WhatsApp: personas con las que no se encontró ningún contacto ({count}).",
+  ocImport: "Importarlas",
 };

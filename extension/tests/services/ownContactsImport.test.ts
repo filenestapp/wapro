@@ -15,6 +15,7 @@ import { createEmptyWorkflowGraph, insertNodeBeforeEnd } from '../../src/pages/W
 import { translations } from '../../src/i18n/translations';
 import { closeAllDatabases, db, switchUserDatabase } from '../../src/utils/database';
 import { invalidateContactCache } from '../../src/utils/database/contactCache';
+import { savedPairs } from '../../src/utils/contactPairs';
 import { DefaultCustomData } from '../../src/utils/functions';
 
 const reported = (id: string, more: object = {}): any => ({
@@ -250,6 +251,7 @@ describe('a person who is only here because WhatsApp reported them', () => {
 it('loads the pictures of the own contacts only, one after the other', async () => {
   const times: number[] = [];
   pictures.mockImplementation(async () => { times.push(Date.now()); return ''; });
+  await add('12@lid');
   await contactService.syncWhatsAppContacts([
     reported('11@lid', { hasChat: true }), reported('12@lid'), reported('13@c.us', { isMyContact: true }), reported('14@c.us', { isMyContact: true }),
   ]);
@@ -424,6 +426,41 @@ describe('the last readings', () => {
     expect((await info('40@c.us')).duplicateIds).toEqual(['4@lid']);
   });
 
+  it('know that a number has a new owner also if that person was not imported', async () => {
+    switchUserDatabase('own-contacts-new-stranger');
+    await add('1@lid', { hasChat: true, duplicateIds: ['10@c.us'] });
+    const list = [reported('10@c.us', { duplicateIds: [] }), reported('2@lid', { hasChat: true })];
+    await contactService.syncWhatsAppContacts(list);
+    expect(await db.contacts.get('10@c.us')).toBeUndefined();
+    // Added by hand afterwards
+    const saved = [...await db.contacts.toArray(), { id: '10@c.us', contactInfo: reported('10@c.us', { isManual: true }) }] as any;
+    expect([...savedPairs(saved).duplicates]).toEqual([]);
+    again.mockResolvedValue(list);
+    // The import of the others is no reading of the chats: the last reading is still the first complete one that agrees.
+    await contactService.importOthers();
+    await db.contacts.delete('10@c.us');
+    invalidateContactCache();
+    await read(6);
+    expect((await info('1@lid')).duplicateIds).toEqual([]);
+  });
+
+  it('say nothing about the pairs of another WhatsApp number, or while the list may not be complete', async () => {
+    const recipients = async () => (await workflowService.getRecipients(null)).map(({ id }) => id);
+    const addPair = async () => {
+      await add('1@lid', { hasChat: true, duplicateIds: ['10@c.us'] });
+      await add('10@c.us', { hasChat: true });
+    };
+    switchUserDatabase('own-contacts-early');
+    await addPair();
+    await contactService.syncWhatsAppContacts([reported('10@c.us', { hasChat: true }), reported('2@lid', { hasChat: undefined })]);
+    expect(await recipients()).toEqual(['1@lid']);
+    await contactService.syncWhatsAppContacts([reported('10@c.us', { hasChat: true })]);
+    expect((await recipients()).sort()).toEqual(['10@c.us', '1@lid']);
+    switchUserDatabase('own-contacts-other-pairs');
+    await addPair();
+    expect(await recipients()).toEqual(['1@lid']);
+  });
+
   it('keep the new number of a contact that had another one before', async () => {
     switchUserDatabase('own-contacts-new-number');
     vi.spyOn(contactDuplicates, 'removeDuplicates').mockResolvedValue();
@@ -451,4 +488,87 @@ it('a message has what only the other ID of the person has, and is not sent if t
   invalidateContactCache();
   await expect(sender.sendWhatsAppMessage('1@lid', 'Hi')).rejects.toThrow('blocked');
   expect(request).toHaveBeenCalledTimes(1);
+});
+
+it('the import adds only new people that the user has anything to do with, and the others when asked', async () => {
+  await add('1@lid');
+  await contactService.syncWhatsAppContacts([
+    reported('1@lid', { name: 'New name' }), reported('2@lid'), reported('3@lid', { hasChat: true }), reported('4@lid', { hasChat: undefined }),
+    reported('5@c.us', { isMyContact: true }), reported('6@lid', { isContactBlocked: true }), reported('team@g.us', { isGroup: true }),
+  ]);
+  const ids = async () => (await db.contacts.toCollection().primaryKeys()).sort();
+  expect(await ids()).toEqual(['1@lid', '3@lid', '5@c.us', '6@lid', 'team@g.us']);
+  expect((await info('1@lid')).name).toBe('New name');
+  expect(contactService.notImported().length).toBe(2);
+
+  switchUserDatabase('own-contacts-other');
+  expect(contactService.notImported().length).toBe(0);
+  await contactService.importOthers();
+  switchUserDatabase('own-contacts');
+  expect(await ids()).toHaveLength(5);
+
+  await contactService.importOthers();
+  expect(await ids()).toHaveLength(7);
+  expect(contactService.notImported().length).toBe(0);
+});
+
+it('the import of the others leaves out who was saved since, and changes nothing about them', async () => {
+  switchUserDatabase('own-contacts-since');
+  await db.contacts.clear();
+  invalidateContactCache();
+  const ids = () => contactService.notImported(saved).map(({ id }) => id);
+  let saved: any[] = [];
+  await contactService.syncWhatsAppContacts([
+    reported('1@lid', { name: 'Old' }), reported('2@lid'), reported('3@lid', { duplicateIds: ['30@c.us'] }), reported('4@lid'),
+  ]);
+  expect(ids()).toEqual(['1@lid', '2@lid', '3@lid', '4@lid']);
+  // One is blocked and writes, one is added with the number.
+  await add('1@lid', { name: 'New', isContactBlocked: true, hasChat: true });
+  await add('30@c.us', { isManual: true });
+  await add('40@c.us', { isManual: true, duplicateIds: ['4@lid'] });
+  invalidateContactCache();
+  saved = await db.contacts.toArray();
+  expect(ids()).toEqual(['2@lid']);
+  await contactService.importOthers();
+  expect(await info('1@lid')).toMatchObject({ name: 'New', isContactBlocked: true, hasChat: true });
+  expect(await db.contacts.get('2@lid')).toBeTruthy();
+  expect(contactService.notImported()).toEqual([]);
+
+  // Also if nobody is left to add.
+  await contactService.syncWhatsAppContacts([reported('5@lid')]);
+  await add('5@lid', { isContactBlocked: true });
+  invalidateContactCache();
+  await contactService.importOthers();
+  expect((await info('5@lid')).isContactBlocked).toBe(true);
+  expect(contactService.notImported()).toEqual([]);
+});
+
+it('the import of the others stops if the account changes while the saved contacts are read', async () => {
+  await contactService.syncWhatsAppContacts([reported('1@lid')]);
+  const list = hybridDataProvider.contacts.list.bind(hybridDataProvider.contacts);
+  const save = vi.spyOn(hybridDataProvider.contacts, 'syncWhatsAppContacts');
+  vi.spyOn(hybridDataProvider.contacts, 'list').mockImplementationOnce(async (...args: any[]) => {
+    const saved = await (list as any)(...args);
+    switchUserDatabase('own-contacts-other');
+    return saved;
+  });
+  await contactService.importOthers();
+  expect(save).not.toHaveBeenCalled();
+  expect(await db.contacts.count()).toBe(0);
+});
+
+it('the import of the others says nothing about the chats or about who was reported', async () => {
+  switchUserDatabase('own-contacts-others-only');
+  await db.contacts.clear();
+  invalidateContactCache();
+  await add('1@lid', { hasChat: true, duplicateIds: ['10@c.us'] });
+  await contactService.syncWhatsAppContacts([reported('10@c.us', { duplicateIds: [] }), reported('2@lid')]);
+  setChatsKnown(false);
+  await contactService.importOthers();
+  expect(areChatsKnown()).toBe(false);
+  // WhatsApp reported the number by itself, so it is another person, also after an import that it was not part of.
+  await contactService.syncWhatsAppContacts([reported('10@c.us', { duplicateIds: [] }), reported('3@lid')]);
+  await contactService.importOthers();
+  const { duplicates } = savedPairs(await db.contacts.toArray());
+  expect([...duplicates]).toEqual([]);
 });

@@ -7,17 +7,22 @@ import { debugLogger } from '../utils/debug';
 import messageStatsService from './messageStatsService';
 import { chatListSyncManager } from './sync/chatListSyncManager';
 import { isCloudSyncEnabled } from './syncTimeManager';
-import { currentAccount, watchAccount } from './currentAccount';
+import { watchAccount } from './currentAccount';
 import { getCover } from './access';
 import { areChatsKnown, setChatsKnown } from './chatsKnown';
 import { CONTACTS_CHANGED_EVENT } from './sync/contactSyncManager';
-import { updateSkipped } from './sync/skippedContacts';
+import { skippedKey, updateSkipped } from './sync/skippedContacts';
 import { isOldLink, noteReported } from '../utils/contactPairs';
 import { isOwnContact, typedNames } from '../utils/ownContacts';
 import { removeDuplicates, withKnownIds, withSureDuplicates } from './contactDuplicates';
 
 const PROFILE_PICTURE_UPDATE_DELAY = 200; // 200ms delay between updates
 const PROFILE_PICTURE_MAX_AGE = 24 * 60 * 60 * 1000;
+
+/** Whom the last import did not add, and whether the account is still the same. */
+let left: { contacts: WAContact[]; isSame: () => boolean } = { contacts: [], isSame: () => false };
+
+type ImportOptions = ContactSyncOptions & { addOthers?: boolean };
 
 /** The contacts whose pictures are still loaded, for one account. */
 type PictureRun = { isSame: () => boolean; ids: Set<string>; done: Promise<void> };
@@ -242,15 +247,28 @@ export const contactService = {
     return getDataProvider().contacts.delete(id);
   },
 
+  /** Updates the contacts that are here, and adds the new ones that the user has anything to do with, or with `addOthers` all. */
   async syncWhatsAppContacts(
     reported: WAContact[],
-    options?: ContactSyncOptions
+    options?: ImportOptions
   ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
     try {
       return await syncContacts(reported, options);
     } finally {
       this.readAgainLater();
     }
+  },
+
+  /** The people WhatsApp knows that the last import did not add. Without those in `saved`, who may have been added since. */
+  notImported(saved: Array<Pick<DbContact, 'id'> & Partial<DbContact>> = []): Array<Pick<DbContact, 'id'> & Partial<DbContact>> {
+    if (!left.isSame()) return [];
+    const here = new Set(saved.flatMap(({ id, contactInfo }) => [id, ...(contactInfo?.duplicateIds ?? [])]));
+    return left.contacts.filter(({ id, duplicateIds = [] }) => ![id, ...duplicateIds].some(each => here.has(each)))
+      .map(contactInfo => ({ id: contactInfo.id, contactInfo }));
+  },
+
+  async importOthers(): Promise<void> {
+    if (left.isSame()) await syncContacts(left.contacts, { addOthers: true }, 'again');
   },
 
   /** Until the chats are known, and then once more. */
@@ -284,7 +302,7 @@ export const contactService = {
 
 async function syncContacts(
   reported: WAContact[],
-  options?: ContactSyncOptions,
+  { addOthers = false, ...options }: ImportOptions = {},
   reading: 'first' | 'again' | 'last' = 'first'
 ): Promise<{ syncedCount: number; addedCount: number; updatedCount: number }> {
   if (!reported?.length) {
@@ -292,6 +310,7 @@ async function syncContacts(
   }
 
   const isSame = watchAccount();
+  const skipped = skippedKey();
   const areAllKnown = reported.every(({ hasChat }) => hasChat !== undefined);
   const state = readingsOf(getCurrentDatabase().name);
   const chats = areAllKnown ? reported.filter(({ hasChat }) => hasChat).length : undefined;
@@ -301,15 +320,20 @@ async function syncContacts(
     state.lastOnes += 1;
     state.isDone = state.isSure || state.lastOnes >= MAX_LAST_READINGS;
   }
-  state.chats = chats;
+  if (!addOthers) state.chats = chats;
 
   const contactsProvider = getDataProvider().contacts;
   const saved = await contactsProvider.list();
-  const contacts = withSavedState(withKnownIds(withSureDuplicates(reported), saved), saved);
-  updateSkipped(currentAccount(), contacts);
+  const here = new Set(saved.map(({ id }) => id));
+  const all = withSavedState(withKnownIds(withSureDuplicates(reported), saved), saved);
+  const isWanted = (contact: WAContact) => addOthers || here.has(contact.id) || isOwnContact({ id: contact.id, contactInfo: contact });
+  // The others can have been saved since they were read, for example with a message. Then that is newer.
+  const contacts = all.filter(contact => isWanted(contact) && !(addOthers && here.has(contact.id)));
+  if (isSame()) updateSkipped(skipped, contacts);
   const contactsToSync = await getContactsNeedingSync(contactsProvider.list.bind(contactsProvider), contacts);
 
   let result = { syncedCount: 0, addedCount: 0, updatedCount: 0 };
+  if (addOthers && !isSame()) return result;
   if (contactsToSync.length > 0) {
     // Perform main sync (excluding profile pictures for performance)
     result = await contactsProvider.syncWhatsAppContacts(contactsToSync, {
@@ -317,10 +341,12 @@ async function syncContacts(
       skipProfilePicture: true // Skip profile picture fetching during main sync
     });
   }
-  if (isSame()) noteReported(contacts.map(({ id }) => id));
-  if (reading === 'last' && state.isDone && isSame()) await removeOldLinks(contacts, saved);
+  // An early list can be without the contact that lists a number, and then one person would look like two.
+  if (!addOthers && areAllKnown && isSame()) noteReported(all.map(({ id }) => id));
+  if (reading === 'last' && state.isDone && isSame()) await removeOldLinks(all, saved);
+  left = { contacts: all.filter(contact => !isWanted(contact)), isSame };
   // Only once they are saved. What was known stays known: a list that is not complete replaces nothing.
-  if (isSame() && areAllKnown) setChatsKnown(true);
+  if (!addOthers && isSame() && areAllKnown) setChatsKnown(true);
 
   removeDuplicates(contacts).catch(error => {
     debugLogger.warn('Failed to remove duplicate contacts:', error);

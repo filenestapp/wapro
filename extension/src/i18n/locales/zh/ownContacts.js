@@ -9,4 +9,6 @@ export default {
   ocFlowWho: "没有来往的群成员、已屏蔽的人和垃圾联系人不会收到。保存过、手动添加过、聊过天，或者填过备注、标签、生日等资料的人算有来往。",
   ocFlowLoading: "WhatsApp 的聊天还在加载，人数还会变。",
   ocChatsLoading: "WhatsApp 的聊天还在加载，这个列表可能还不完整。",
+  ocNotImported: "WhatsApp 里还有 {count} 人没有导入，因为没有查到和他们的来往。",
+  ocImport: "全部导入",
 };
