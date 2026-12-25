@@ -53,6 +53,7 @@ Standard success responses wrap data as:
 | `409` | `SEAT_CONFIRMATION_REQUIRED` | `POST /api/auth/bind-whatsapp` without `confirmNewSeat: true`, when the signed-in account (the owner, or a seat without its own email) already has a number, the sent number is new in the workspace and a seat is free (§4.1 item 4) | Ask the person whether this number may use one more seat. If yes, send the same request again with `confirmNewSeat: true`. If no, do not bind |
 | `409` | `SEAT_CHANGE_SCHEDULED` | A change of the subscription already waits for the end of the billing period (§4.2 item 3, §5 item 5) | Say so and offer the Stripe billing portal, where the customer can remove it |
 | `409` | `SUBSCRIPTION_PAYMENT_DUE` | Checkout or change of seats for a workspace whose subscription has an unpaid invoice (§4.2 item 3, §5 item 5) | Ask the customer to pay in the Stripe billing portal first |
+| `409` | `BUSINESS_PLAN_ACTIVE` | Checkout for Pro while the workspace has Business, or for Business that Stripe has ended before its paid period is over (§4.2 item 3) | Say that Pro or Business can be chosen again after Business has ended, and offer the Stripe billing portal, where the customer can cancel the renewal |
 | `402` | `STORAGE_LIMIT_REACHED` | An uploaded file does not fit into the cloud storage of the workspace (§4.5) | Stop uploading files, keep syncing text, tell the user once and offer the upgrade |
 | `413` | `FILE_TOO_LARGE` | An uploaded file has more than 20 MB (§4.5) | Do not try the file again |
 | `429` | `AI_QUOTA_EXCEEDED` | Monthly AI credits exhausted (`aiCreditsUsed + cost > aiCreditsLimit`) | Show remaining/limit and prompt plan upgrade |
@@ -367,12 +368,14 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
    - `quantity` is the total number of seats. Business has at least `3`: a lower or missing value counts as `3`. More than `100` answers `400`. Pro is always `1`.
    - Only a Pro checkout can start with the `14`-day trial. Business is charged at once.
    - A workspace whose Stripe subscription still exists (`active` or `trialing`) gets no second one. `checkoutUrl` is then the Stripe page that shows the price difference and asks the customer to confirm the change of plan, interval or seats. Stripe opens `successUrl` after the confirmation and links back to `cancelUrl`.
+   - Business cannot change to Pro before its paid period is over: `409 BUSINESS_PLAN_ACTIVE`. This also applies when the renewal is canceled, when Stripe has already ended the subscription, and while another change is scheduled. An unpaid invoice comes first: `409 SUBSCRIPTION_PAYMENT_DUE`. The same answer is given while Stripe holds a change of plan, seats or interval whose invoice was voided. When Stripe has ended the subscription before the paid period is over, a checkout for Business is refused with `409 BUSINESS_PLAN_ACTIVE` until then, so nobody pays twice for the same time. When Business is not renewed and its paid period is over, the customer can choose Pro or Business again.
    - A new checkout closes the earlier open checkout pages of the workspace, so only the newest can be paid.
    - Errors for such a workspace: `400` when plan, interval and seats stay the same, `400` for a yearly Pro plan that asks for a monthly Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period, `409 SUBSCRIPTION_PAYMENT_DUE` when the subscription has an unpaid invoice.
    - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 4. **`POST /api/billing/portal-session`** (Bearer JWT required)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "https://billing.stripe.com/..." }`
+   - The page offers a Business customer seats and interval, but not Pro, and a Pro customer the interval. This needs two portal configurations in Stripe: the default one offers only Business, and the one named in `STRIPE_PORTAL_CONFIGURATION_PRO` offers only Pro. Without a valid `STRIPE_PORTAL_CONFIGURATION_PRO`, Pro customers cannot change the interval, neither here nor with a checkout (item 3), which then answers `500`.
    - Only the workspace owner (role `owner` with an account email). Everyone else gets `403 OWNER_REQUIRED`.
 5. **`POST /api/webhooks/stripe`** (Public, `Stripe-Signature` verified)
    - Response: `200 OK` `{ "received": true }` (idempotent via `billing_events.stripe_event_id`).
@@ -665,11 +668,12 @@ Without `team_portal` in the plan of the workspace, every authenticated route an
 4. **`POST /admin/billing/portal-session`** (Bearer Admin Token, permission `billing:manage`, which the built-in `admin` role has and `viewer` does not)
    - Request: `{ "returnUrl": "..." }`
    - Response `data`: `{ "portalUrl": "..." }`
+   - The page offers the same as the one of `POST /api/billing/portal-session` (§4.2 item 4).
    - A platform super admin gets `403` for a workspace other than their own.
 5. **`POST /admin/billing/seats`** (Bearer Admin Token, permission `billing:manage`)
    - Request: `{ "seats": 5, "returnUrl": "..." }`, where `seats` is the new total number of seats of a paid Business plan.
    - Response `data`: `{ "portalUrl": "..." }`, the Stripe page that shows the price difference and asks for confirmation. Nothing changes before the customer confirms. More seats are available at once and charged for the rest of the period. Fewer seats apply from the next billing period. If more seats are in use then, no seat can be added or activated until enough are free. No user or data is deleted.
-   - Errors: `400` for fewer than 3 seats, more than 100 or the current number, `402 UPGRADE_REQUIRED` (`"feature": "extra_seats"`) without a paid Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period. The customer can remove that one in the Stripe billing portal. `409 SUBSCRIPTION_PAYMENT_DUE` when the subscription has an unpaid invoice. A platform super admin gets `403` for a workspace other than their own.
+   - Errors: `400` for fewer than 3 seats, more than 100 or the current number, `402 UPGRADE_REQUIRED` (`"feature": "extra_seats"`) without a paid Business plan, `409 SEAT_CHANGE_SCHEDULED` while an earlier change waits for the end of the period. The customer can remove that one in the Stripe billing portal. `409 SUBSCRIPTION_PAYMENT_DUE` when the subscription has an unpaid invoice. The same answer is given while Stripe holds a change of plan, seats or interval whose invoice was voided. A platform super admin gets `403` for a workspace other than their own.
 6. **`GET /admin/integrations/actions?tenantId=<id>`** (Bearer Admin Token, permission `tenant_public_configs:get`)
    - Lists the team actions of the workspace (§4.4). Only super admins may name another workspace, and they have to name one.
    - Response `data`: `[{ "id": "act_...", "name": "Find order", "kind": "read", "connectionName": "Order system", "inputs": ["contact.phone"] }]`

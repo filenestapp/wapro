@@ -118,6 +118,7 @@ describe('upgrade to Business', () => {
   it.each([
     [409, 'SUBSCRIPTION_PAYMENT_DUE', /last payment is not complete/],
     [409, 'SEAT_CHANGE_SCHEDULED', /already waits for the end/],
+    [409, 'BUSINESS_PLAN_ACTIVE', /cannot change to Pro while Business is running/],
     [403, 'OWNER_REQUIRED', /ask the workspace owner/],
     [500, 500, translations.en.billingCheckoutError],
   ])('explains a refusal %s %s', async (status, code, text) => {
@@ -126,6 +127,53 @@ describe('upgrade to Business', () => {
     fireEvent.click(view.getByRole('button', { name: 'See the difference and confirm' }));
     expect(await view.findByRole('alert')).toHaveTextContent(text);
     expect(screen.queryByText(/private detail/)).toBeNull();
+  });
+
+  describe('with Business', () => {
+    const business = { ...paid, planCode: 'business', effectivePlanCode: 'business', currentPeriodEnd: new Date(Date.now() + 20 * DAY).toISOString() };
+
+    it('names the current plan and says when Pro can be chosen', async () => {
+      const view = await show(business, {});
+      const pro = view.getByRole('button', { name: 'Not available now' });
+      expect(pro).toBeDisabled();
+      expect(pro).toHaveAccessibleDescription(/^Business runs until .*\d{4}\. You cannot change to Pro .* under “Manage Billing & Invoices”/);
+      expect(view.getByRole('button', { name: 'Current plan' })).toBeDisabled();
+      expect(view.queryByRole('button', { name: /Upgrade/ })).toBeNull();
+      expect(view.getByText('WhatsApp seats: 1')).toBeVisible();
+      expect(view.getByText('WhatsApp seats: 3')).toBeVisible();
+      fireEvent.click(pro);
+      expect(checkout).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['canceled renewal', { cancelAtPeriodEnd: true }, /^Business runs until .* Business will not renew/],
+      ['ended in Stripe', { status: 'canceled', hasStripeSubscription: false }, /^Business runs until .* choose Pro or Business again/],
+      ['late payment', { status: 'past_due' }, /^Business runs until .* cancel the renewal/],
+      ['no end date', { currentPeriodEnd: null }, /^You cannot change to Pro while Business/],
+      ['no end date and a canceled renewal', { currentPeriodEnd: null, cancelAtPeriodEnd: true }, /^Business will not renew/],
+      ['end date in the past', { currentPeriodEnd: new Date(Date.now() - DAY).toISOString() }, /^You cannot change to Pro while Business/],
+    ])('keeps Pro closed: %s', async (_, change, text) => {
+      const view = await show({ ...business, ...change }, {});
+      expect(view.getByRole('button', { name: 'Not available now' })).toHaveAccessibleDescription(text);
+      expect(view.getByRole('button', { name: 'Current plan' })).toBeDisabled();
+    });
+
+    it.each([
+      ['a late payment', { status: 'past_due' }],
+      ['Pro', { planCode: 'pro', effectivePlanCode: 'pro' }],
+    ])('keeps the current plan after the end date: %s', async (_, change) => {
+      const view = await show({ ...business, cancelAtPeriodEnd: true, currentPeriodEnd: new Date(Date.now() - DAY).toISOString(), ...change }, {});
+      expect(view.getByRole('button', { name: 'Current plan' })).toBeDisabled();
+    });
+
+    it.each([
+      ['it has ended', { status: 'canceled', effectivePlanCode: 'free', hasStripeSubscription: false }],
+      ['its last day, before the server knows', { cancelAtPeriodEnd: true, currentPeriodEnd: new Date(Date.now() - DAY).toISOString() }],
+    ])('offers both plans after %s', async (_, change) => {
+      const view = await show({ ...business, ...change }, {});
+      expect(view.getByRole('button', { name: 'Upgrade to Pro' })).toBeEnabled();
+      expect(view.getByRole('button', { name: 'Upgrade to Business' })).toBeEnabled();
+    });
   });
 
   it('has every text in the four panel languages', () => {

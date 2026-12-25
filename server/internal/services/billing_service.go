@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,6 +28,7 @@ var (
 	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
 	ErrPlanUnchanged       = errors.New("the workspace already has this plan, interval and number of seats")
 	ErrYearlyPlanOnly      = errors.New("a yearly Pro plan can only change to a yearly Business plan")
+	ErrBusinessPlanActive  = errors.New("a Business plan can only change to Pro after it has ended")
 	ErrPaymentDue          = errors.New("the subscription has an unpaid invoice")
 	ErrStripeNotConfigured = errors.New("stripe billing is not configured")
 	ErrPlanNotFound        = errors.New("billing plan not found")
@@ -531,6 +533,18 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 		if existing.paymentDue() || existing.stillUnpaid(sub) {
 			return "", ErrPaymentDue
 		}
+		if err := s.refuseUnpaidChange(ctx, sub, existing); err != nil {
+			return "", err
+		}
+		if planCode == PlanCodePro {
+			business, err := s.runsBusiness(ctx, sub, existing)
+			if err != nil {
+				return "", err
+			}
+			if business {
+				return "", ErrBusinessPlanActive
+			}
+		}
 		return s.confirmPlanChange(ctx, existing, *plan, StripeSubscriptionUpdateRequest{
 			PriceID:      priceID,
 			Quantity:     quantity,
@@ -544,6 +558,16 @@ func (s *billingService) CreateCheckoutSession(ctx context.Context, tenantID uin
 	}
 	if existing != nil {
 		return changeExisting(existing)
+	}
+	// Stripe has ended the subscription, but the workspace keeps Business until the paid period is over.
+	// Buying Business again before that would charge twice for the same time.
+	// Its event may not have arrived yet.
+	ended := *sub
+	if ended.StripeSubscriptionID != "" {
+		ended.Status = "canceled"
+	}
+	if (planCode == PlanCodePro || ended.StripeSubscriptionID != "") && s.resolveEffectivePlanCode(&ended, s.nowFn()) == PlanCodeBusiness {
+		return "", ErrBusinessPlanActive
 	}
 
 	trialDays := 0
@@ -679,7 +703,143 @@ func (s *billingService) confirmPlanChange(ctx context.Context, remote *StripeSu
 		return "", ErrYearlyPlanOnly
 	}
 	change.CustomerID, change.SubscriptionID, change.ItemID = remote.Customer, remote.ID, item.ID
-	session, err := s.stripeClient.CreateSubscriptionUpdateSession(ctx, change)
+	configuration := ""
+	if plan.Code == PlanCodePro {
+		configuration = s.proPortalConfiguration()
+	}
+	return openPortal(configuration, func(configuration string) (*StripePortalSessionResponse, error) {
+		change.Configuration = configuration
+		return s.stripeClient.CreateSubscriptionUpdateSession(ctx, change)
+	})
+}
+
+// planOfPrices names the plan whose current prices a subscription has. It is empty for a price that is
+// no longer sold.
+func (s *billingService) planOfPrices(ctx context.Context, remote *StripeSubscriptionObject) (string, error) {
+	code, unknown := "", false
+	for _, item := range remote.Items.Data {
+		plan, err := s.planOfPrice(ctx, item.Price.ID)
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case plan == nil:
+			unknown = true
+		case plan.Code == PlanCodeBusiness:
+			return PlanCodeBusiness, nil
+		default:
+			code = plan.Code
+		}
+	}
+	if unknown {
+		return "", nil
+	}
+	return code, nil
+}
+
+// planOfPrice returns the plan that is sold at a price, or nil.
+func (s *billingService) planOfPrice(ctx context.Context, priceID string) (*models.Plan, error) {
+	if priceID == "" {
+		return nil, nil
+	}
+	plan, err := s.repo.FindPlanByStripePriceID(ctx, priceID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read the plan of a stripe price: %w", err)
+	}
+	return plan, nil
+}
+
+// runsBusiness tells whether a running subscription is a Business plan. The stored plan decides when
+// the price is no longer sold.
+func (s *billingService) runsBusiness(ctx context.Context, stored *models.Subscription, remote *StripeSubscriptionObject) (bool, error) {
+	code, err := s.planOfPrices(ctx, remote)
+	if err != nil {
+		return false, err
+	}
+	if code == "" {
+		code = stored.PlanCode
+	}
+	return code == PlanCodeBusiness, nil
+}
+
+// refuseUnpaidChange stops a further change when Stripe holds a plan, seats or an interval that the
+// workspace never got, because the invoice of that change was voided.
+// A person checks it in Stripe. A paid change whose event is still on its way passes.
+func (s *billingService) refuseUnpaidChange(ctx context.Context, stored *models.Subscription, remote *StripeSubscriptionObject) error {
+	if remote.LatestInvoice == nil || remote.LatestInvoice.Status != "void" || len(remote.Items.Data) == 0 {
+		return nil
+	}
+	code, err := s.planOfPrices(ctx, remote)
+	if err != nil {
+		return err
+	}
+	item := remote.Items.Data[0]
+	interval := item.Price.Recurring.Interval
+	if (code == "" || code == stored.PlanCode) && item.Quantity <= stored.SeatLimit &&
+		(interval == "" || stored.BillingInterval == "" || interval == stored.BillingInterval) {
+		return nil
+	}
+	log.Printf("ERROR billing: stripe subscription %s of tenant %d holds a change whose invoice was voided; check its invoices in Stripe, and set it back if the change was not paid", remote.ID, stored.TenantID)
+	return ErrPaymentDue
+}
+
+// portalConfigurationTimeout keeps the billing page quick when Stripe is slow.
+const portalConfigurationTimeout = 3 * time.Second
+
+// proPortalConfiguration names the Stripe portal settings that offer the prices of Pro. The default
+// settings offer only Business, so that nobody can leave a running Business plan for Pro there.
+func (s *billingService) proPortalConfiguration() string {
+	if s.cfg == nil {
+		return ""
+	}
+	return strings.TrimSpace(s.cfg.Billing.StripePortalConfigurationPro)
+}
+
+// portalConfiguration returns the portal settings for a customer. Stripe is asked, because the stored
+// plan can be older. Only a customer who has nothing but Pro gets the settings with the Pro prices.
+func (s *billingService) portalConfiguration(ctx context.Context, sub *models.Subscription, customerID string) string {
+	configuration := s.proPortalConfiguration()
+	if configuration == "" || sub == nil || sub.PlanCode != PlanCodePro {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(ctx, portalConfigurationTimeout)
+	defer cancel()
+	subs, err := s.stripeClient.ListSubscriptions(ctx, customerID)
+	if err != nil {
+		log.Printf("ERROR billing: subscriptions of stripe customer %s: %v; the billing page opens with the default settings", customerID, err)
+		return ""
+	}
+	for i := range subs {
+		code, err := s.planOfPrices(ctx, &subs[i])
+		if err != nil {
+			log.Printf("ERROR billing: %v; the billing page opens with the default settings", err)
+			return ""
+		}
+		if code == "" && subs[i].ID == sub.StripeSubscriptionID {
+			code = sub.PlanCode
+		}
+		if code != PlanCodePro {
+			return ""
+		}
+	}
+	if len(subs) == 0 {
+		return ""
+	}
+	return configuration
+}
+
+// openPortal creates a Stripe page with the given portal settings. When Stripe refuses them, for
+// example because of a wrong ID, the default settings are tried.
+func openPortal(configuration string, create func(configuration string) (*StripePortalSessionResponse, error)) (string, error) {
+	session, err := create(configuration)
+	var refused *StripeError
+	if configuration != "" && errors.As(err, &refused) && (refused.Status == http.StatusBadRequest || refused.Status == http.StatusNotFound) {
+		log.Printf("ERROR billing: stripe refused a page with the portal configuration %s: %v; trying the default one", configuration, err)
+		session, err = create("")
+	}
 	if err != nil {
 		return "", err
 	}
@@ -722,11 +882,9 @@ func (s *billingService) CreatePortalSession(ctx context.Context, tenantID uint,
 	if effectiveReturnURL == "" && s.cfg != nil {
 		effectiveReturnURL = s.cfg.Billing.StripePortalReturnURL
 	}
-	session, err := s.stripeClient.CreateBillingPortalSession(ctx, customerID, effectiveReturnURL)
-	if err != nil {
-		return "", err
-	}
-	return session.URL, nil
+	return openPortal(s.portalConfiguration(ctx, sub, customerID), func(configuration string) (*StripePortalSessionResponse, error) {
+		return s.stripeClient.CreateBillingPortalSession(ctx, customerID, effectiveReturnURL, configuration)
+	})
 }
 
 func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error) {
@@ -754,6 +912,9 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 	}
 	if remote.paymentDue() || remote.stillUnpaid(sub) {
 		return "", ErrPaymentDue
+	}
+	if err := s.refuseUnpaidChange(ctx, sub, remote); err != nil {
+		return "", err
 	}
 	item, err := changeableItem(remote)
 	if err != nil {
@@ -860,12 +1021,21 @@ func (s *billingService) HandleStripeWebhook(ctx context.Context, rawBody []byte
 		return err
 	}
 
+	// Once the event is recorded, Stripe does not get another chance to send it.
+	if subscription != nil {
+		if _, err := s.planOfPrices(ctx, subscription); err != nil {
+			return err
+		}
+	}
 	isNew, err := s.repo.RecordBillingEventIfNew(ctx, event.ID, event.Type)
 	if err != nil {
 		return err
 	}
 	if !isNew {
 		return nil // Idempotent replay
+	}
+	if strings.HasPrefix(event.Type, "customer.subscription.") {
+		s.logLeftBusiness(ctx, event.Data.Object, subscription)
 	}
 	if ended != nil && event.Type == "invoice.paid" {
 		logPaymentAfterEnd(event.Data.Object, ended)
@@ -955,6 +1125,22 @@ func eventSubscription(rawObj json.RawMessage) (subscriptionID, customerID strin
 		object.Subscription = object.Parent.SubscriptionDetails.Subscription
 	}
 	return object.Subscription, object.Customer, nil
+}
+
+// logLeftBusiness reports a subscription that was Business when Stripe sent the event and is Pro now.
+// The workspace may never have stored Business.
+func (s *billingService) logLeftBusiness(ctx context.Context, rawObj json.RawMessage, latest *StripeSubscriptionObject) {
+	var sent StripeSubscriptionObject
+	if latest == nil || json.Unmarshal(rawObj, &sent) != nil || sent.ID != latest.ID {
+		return
+	}
+	before, err := s.planOfPrices(ctx, &sent)
+	if err != nil || before != PlanCodeBusiness {
+		return
+	}
+	if now, err := s.planOfPrices(ctx, latest); err == nil && now == PlanCodePro {
+		log.Printf("ERROR billing: stripe subscription %s changed from Business to Pro; check it in Stripe", latest.ID)
+	}
 }
 
 // endedSubscriptionOfEvent returns the subscription that the event itself is about when it has
@@ -1110,6 +1296,8 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		_ = s.repo.UpdateTenantStripeCustomerID(ctx, tenantID, obj.Customer)
 	}
 	stillUnpaid := obj.stillUnpaid(sub)
+	now := s.nowFn()
+	runningBusiness := s.resolveEffectivePlanCode(sub, now) == PlanCodeBusiness && sub.CurrentPeriodEnd != nil && sub.CurrentPeriodEnd.After(now)
 	started := obj.ID != "" && obj.ID != sub.StripeSubscriptionID
 	if started {
 		sub.StripeSubscriptionID = obj.ID
@@ -1162,11 +1350,15 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		if item.Price.Recurring.Interval != "" {
 			sub.BillingInterval = item.Price.Recurring.Interval
 		}
-		if item.Price.ID != "" {
-			if p, findErr := s.repo.FindPlanByStripePriceID(ctx, item.Price.ID); findErr == nil {
-				resolvedPlan = p
-			}
+		if resolvedPlan, err = s.planOfPrice(ctx, item.Price.ID); err != nil {
+			return err
 		}
+	}
+	// The price is no longer sold. A subscription that is stored already keeps its plan, because its
+	// metadata still names the plan of its first checkout.
+	if resolvedPlan == nil && !started && (sub.PlanCode == PlanCodePro || sub.PlanCode == PlanCodeBusiness) {
+		p := s.findPlanOrDefault(ctx, sub.PlanCode)
+		resolvedPlan = &p
 	}
 	if resolvedPlan == nil {
 		if metaCode := strings.ToLower(strings.TrimSpace(obj.Metadata["plan_code"])); metaCode != "" {
@@ -1175,6 +1367,10 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		}
 	}
 	if resolvedPlan != nil {
+		// Only a new subscription may be Pro, and only after the paid period of Business.
+		if resolvedPlan.Code == PlanCodePro && (runningBusiness || !started && sub.PlanCode == PlanCodeBusiness) {
+			log.Printf("ERROR billing: tenant %d changed from Business to Pro with stripe subscription %s; check it in Stripe", tenantID, obj.ID)
+		}
 		setPlan(sub, *resolvedPlan, qty)
 	}
 

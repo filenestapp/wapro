@@ -20,6 +20,7 @@ const CHECKOUT_ERRORS = {
   OWNER_REQUIRED: 'upgradeOwnerOnly',
   SEAT_CHANGE_SCHEDULED: 'upgradeScheduled',
   SUBSCRIPTION_PAYMENT_DUE: 'upgradePaymentDue',
+  BUSINESS_PLAN_ACTIVE: 'upgradeProAfterBusiness',
 };
 
 const FALLBACK_PLANS = [
@@ -48,7 +49,16 @@ const formatDollars = (cents) => {
   return `$${amount}`;
 };
 
-const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
+// A Business plan without renewal is over at its end date, also before the server has heard from Stripe.
+const withoutEndedBusiness = subscription => (
+  subscription?.planCode === 'business' && subscription.status === 'active' && subscription.cancelAtPeriodEnd
+    && Date.parse(subscription.currentPeriodEnd) <= Date.now()
+    ? { ...subscription, status: 'canceled', effectivePlanCode: 'free', hasStripeSubscription: false }
+    : subscription
+);
+
+const UpgradeModal = ({ subscription: stored = null, pagePermissions, reasonFor }) => {
+  const subscription = withoutEndedBusiness(stored);
   const { t, currentLanguage } = useTranslation();
   const [isOpen, setIsOpen] = useState(false);
   const [paywallDetail, setPaywallDetail] = useState(null);
@@ -167,6 +177,10 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
   const isOwner = !role || role === 'owner';
   const paymentDue = isAuthenticated && subscription?.hasStripeCustomer
     && ['past_due', 'unpaid', 'incomplete'].includes(subscription.status);
+  // A running Business plan cannot change to Pro (contract §4.2 item 3).
+  const hasBusiness = isAuthenticated && effectivePlan === 'business';
+  const businessEnd = Date.parse(subscription?.currentPeriodEnd || '');
+  const businessEnds = subscription?.cancelAtPeriodEnd || subscription?.status === 'canceled';
   const showBusiness = isAuthenticated && effectivePlan !== 'business' && (businessStep || reason === 'business');
 
   const getHeaderCopy = () => {
@@ -412,7 +426,8 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
             <div className={availablePlans.length === 1 ? 'grid' : 'grid grid-cols-1 md:grid-cols-2 gap-4'}>
               {availablePlans.map((plan) => {
                 const isPro = plan.code === 'pro';
-                const isCurrent = isAuthenticated && effectivePlan === plan.code && subscription?.status === 'active';
+                const isCurrent = isPro ? isAuthenticated && effectivePlan === 'pro' && subscription?.status === 'active' : hasBusiness;
+                const unavailable = isCurrent || (isPro && hasBusiness);
                 const priceCents = interval === 'year' ? plan.priceYearlyCents : plan.priceMonthlyCents;
                 const priceLabel = interval === 'year' ? t('billingPerYear') : t('billingPerMonth');
                 const isBusy = loadingPlan === plan.code;
@@ -421,7 +436,7 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                   <div
                     key={plan.code}
                     className={`rounded-xl border p-5 flex flex-col justify-between transition-all ${
-                      isPro
+                      isPro !== hasBusiness
                         ? 'border-[#5B3BEA] bg-[#FAF9FF] dark:bg-[#7C63F7]/10 shadow-sm'
                         : 'border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800'
                     }`}
@@ -455,21 +470,30 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                       <ul className="space-y-1.5 mb-5 text-xs text-gray-700 dark:text-gray-300">
                         <li className="flex items-center gap-2">
                           <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
-                          <span>{t('billingSeatsCount', { used: plan.seatLimit, limit: plan.seatLimit })}</span>
+                          <span>{t('billingPlanSeats', { count: plan.seatLimit })}</span>
                         </li>
                         <li className="flex items-center gap-2">
                           <Check size={14} className="text-[#5B3BEA] dark:text-[#B9A8FF] flex-shrink-0" />
                           <span>{plan.aiCreditsMonthly.toLocaleString(currentLanguage)} {t('billingCreditsLabel')} / {t('billingMonthly')}</span>
                         </li>
                       </ul>
+                      {isPro && hasBusiness && (
+                        <p id="wapro-pro-later" className="mb-4 text-xs text-gray-600 dark:text-gray-300 leading-relaxed">
+                          {businessEnd > Date.now() && (
+                            <>{t('upgradeBusinessUntil', { date: new Date(businessEnd).toLocaleDateString(currentLanguage, { dateStyle: 'medium' }) })} </>
+                          )}
+                          {t(businessEnds ? 'upgradeAfterBusinessEnds' : 'upgradeProAfterBusiness', { link: t('billingManageBillingInvoices') })}
+                        </p>
+                      )}
                     </div>
 
                     <button
                       type="button"
-                      disabled={Boolean(loadingPlan) || isCurrent}
+                      disabled={Boolean(loadingPlan) || unavailable}
+                      aria-describedby={isPro && hasBusiness ? 'wapro-pro-later' : undefined}
                       onClick={() => handleSelectPlan(plan.code)}
                       className={`w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold transition-colors ${
-                        isCurrent
+                        unavailable
                           ? 'bg-gray-100 text-gray-500 dark:bg-gray-700 dark:text-gray-400 cursor-not-allowed'
                           : isPro
                             ? 'bg-[#5B3BEA] hover:bg-[#4A2BC9] text-white'
@@ -477,8 +501,8 @@ const UpgradeModal = ({ subscription = null, pagePermissions, reasonFor }) => {
                       }`}
                     >
                       {isBusy && <Loader2 size={15} className="animate-spin" />}
-                      <span>{isPro ? t('billingSelectPro') : t('billingSelectBusiness')}</span>
-                      <ExternalLink size={14} />
+                      <span>{t(isCurrent ? 'billingCurrentPlanBadge' : unavailable ? 'upgradeNotNow' : isPro ? 'billingSelectPro' : 'billingSelectBusiness')}</span>
+                      {!unavailable && <ExternalLink size={14} />}
                     </button>
                   </div>
                 );

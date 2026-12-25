@@ -87,6 +87,7 @@ func TestCheckoutErrors(t *testing.T) {
 		{services.ErrYearlyPlanOnly, http.StatusBadRequest, "yearly"},
 		{services.ErrSeatChangeScheduled, http.StatusConflict, `"code":"SEAT_CHANGE_SCHEDULED"`},
 		{services.ErrPaymentDue, http.StatusConflict, `"code":"SUBSCRIPTION_PAYMENT_DUE"`},
+		{services.ErrBusinessPlanActive, http.StatusConflict, `"code":"BUSINESS_PLAN_ACTIVE"`},
 	} {
 		tenantID := uint(9)
 		engine := gin.New()

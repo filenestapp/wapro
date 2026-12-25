@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import {
-  businessPrice, canCheckout, findPlan, missingPayment, paidUntil, paymentNotice, planChange, planFacts, planPrice, refusalText, seatChange,
-  seatsToBuy, statusBadge, storageSize, storageUsage,
+  businessPrice, canCheckout, findPlan, missingPayment, paidUntil, paymentNotice, planChange, planFacts, planPrice, proBlocked, refusalText, seatChange,
+  seatsToBuy, statusBadge, storageSize, storageUsage, withoutEndedBusiness,
 } from '../src/config/billingPlans.ts';
 
 const messages = JSON.parse(readFileSync(new URL('../src/i18n/locales/en.json', import.meta.url), 'utf8'));
@@ -130,8 +130,39 @@ test('the notice about a missing payment fits the plan and the reader', () => {
   assert.deepEqual(notice(ending, false), ['billing.unpaid', ['unpaid.over'], null]);
 });
 
+test('Pro can be chosen again only after Business has ended', () => {
+  const blocked = (plan) => checkIds(proBlocked({ ...business, ...plan }, now).map(text => text.id));
+  assert.deepEqual(blocked({}), ['billing.proLater.until', 'billing.proLater']);
+  assert.deepEqual(blocked({ currentPeriodEnd: null }), ['billing.proLater']);
+  assert.deepEqual(blocked({ cancelAtPeriodEnd: true }), ['billing.proLater.until', 'billing.proLater.ends']);
+  assert.deepEqual(blocked({ status: 'canceled' }), ['billing.proLater.until', 'billing.proLater.ends']);
+  assert.deepEqual(blocked({ status: 'past_due' }), ['billing.proLater.until', 'billing.proLater']);
+  // The paid period is over. The notice about the missing payment says what to do.
+  assert.deepEqual(blocked({ status: 'past_due', effectivePlanCode: 'free', currentPeriodEnd: before }), []);
+  assert.deepEqual(blocked({ status: 'canceled', effectivePlanCode: 'free', currentPeriodEnd: before }), []);
+  assert.deepEqual(blocked({ planCode: 'pro', effectivePlanCode: 'pro' }), []);
+  assert.deepEqual(blocked({ planCode: 'free', effectivePlanCode: 'free' }), []);
+});
+
+test('Business without renewal is over at its end date', () => {
+  const ended = { ...business, status: 'active', cancelAtPeriodEnd: true, currentPeriodEnd: before, hasStripeSubscription: true };
+  const plan = withoutEndedBusiness(ended, now);
+  assert.deepEqual([plan.status, plan.effectivePlanCode, plan.hasStripeSubscription, proBlocked(plan, now)], ['canceled', 'free', false, []]);
+  for (const change of [{ cancelAtPeriodEnd: false }, { currentPeriodEnd: business.currentPeriodEnd }, { currentPeriodEnd: null }, { status: 'past_due' }, { planCode: 'pro' }]) {
+    const other = { ...ended, ...change };
+    assert.equal(withoutEndedBusiness(other, now), other);
+  }
+});
+
+test('the billing page applies the rule to the button and to a requested plan', () => {
+  const page = readFileSync(new URL('../src/pages/BillingManagement.tsx', import.meta.url), 'utf8');
+  assert.match(page, /const blocked = plan\.code === 'pro' \? proBlocked\(subscription\) : \[\];\s+if \(blocked\.length > 0\) \{\s+return/);
+  assert.match(page, /setSubscription\(withoutEndedBusiness\(snapshot\)\)/);
+  assert.match(page, /const showRequested = [^;]*&& !\(requestedPlan\.code === 'pro' && proBlocked\(subscription\)\.length > 0\);/);
+});
+
 test('a refusal that asks for something first has its own text', () => {
-  checkIds([refusalText({ code: 'SEAT_CHANGE_SCHEDULED' }), refusalText({ code: 'SUBSCRIPTION_PAYMENT_DUE' })]);
+  checkIds([refusalText({ code: 'SEAT_CHANGE_SCHEDULED' }), refusalText({ code: 'SUBSCRIPTION_PAYMENT_DUE' }), refusalText({ code: 'BUSINESS_PLAN_ACTIVE' })]);
   for (const cause of [{ code: 500 }, new Error('x'), null, undefined]) assert.equal(refusalText(cause), undefined);
 });
 

@@ -21,6 +21,7 @@ func seatBilling(t *testing.T, stripe *fakeStripeClient) (*billingService, *fake
 	cfg.Billing.StripePriceProYearly = "price_pro_year"
 	cfg.Billing.StripePriceBusinessMonthly = "price_business"
 	cfg.Billing.StripePriceBusinessYearly = "price_business_year"
+	cfg.Billing.StripePortalConfigurationPro = "bpc_pro"
 	cfg.Billing.StripePortalReturnURL = "https://portal.example.test/billing"
 	repo := newFakeBillingRepo()
 	tenants := &fakeTenantRepo{tenants: map[uint]*models.Tenant{7: {BaseModel: models.BaseModel{ID: 7}, StripeCustomerID: "cus_7", IsActive: true}}}
@@ -243,13 +244,25 @@ func TestStripeSeatRequests(t *testing.T) {
 	}
 
 	if _, err := client.CreateSubscriptionUpdateSession(context.Background(), StripeSubscriptionUpdateRequest{
-		CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", PriceID: "price_business", Quantity: 3, CompletedURL: "https://done.example.test"}); err != nil {
+		CustomerID: "cus_7", SubscriptionID: "sub_7", ItemID: "si_7", PriceID: "price_business", Quantity: 3, CompletedURL: "https://done.example.test", Configuration: "bpc_pro"}); err != nil {
 		t.Fatal(err)
 	}
 	if form.Get("flow_data[subscription_update_confirm][items][0][price]") != "price_business" ||
 		form.Get("flow_data[after_completion][type]") != "redirect" ||
 		form.Get("flow_data[after_completion][redirect][return_url]") != "https://done.example.test" {
 		t.Errorf("plan change: %v", form)
+	}
+	if form.Get("configuration") != "bpc_pro" {
+		t.Errorf("plan change without its configuration: %v", form)
+	}
+
+	for _, configuration := range []string{"", "bpc_pro"} {
+		if _, err := client.CreateBillingPortalSession(context.Background(), "cus_7", "https://portal.example.test", configuration); err != nil {
+			t.Fatal(err)
+		}
+		if form.Has("configuration") != (configuration != "") || form.Get("configuration") != configuration || form.Get("customer") != "cus_7" {
+			t.Errorf("portal with %q: %v", configuration, form)
+		}
 	}
 }
 

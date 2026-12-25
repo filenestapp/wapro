@@ -108,6 +108,9 @@ func (h *BillingHandler) CreateCheckoutSession(c *gin.Context) {
 		case errors.Is(err, services.ErrSeatChangeScheduled):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
 				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		case errors.Is(err, services.ErrBusinessPlanActive):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "BUSINESS_PLAN_ACTIVE",
+				"message": "Your Business plan is still running. You can choose Pro or Business again after it has ended. To end it, cancel the renewal in the billing portal."})
 		case errors.Is(err, services.ErrPaymentDue):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
 				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})
