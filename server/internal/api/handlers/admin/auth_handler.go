@@ -123,14 +123,15 @@ func (h *AdminAuthHandler) Me(c *gin.Context) {
 
 	userInfo, err := h.adminService.GetUser(c.Request.Context(), user.ID)
 	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.auth.required"), err)
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return
 	}
 
 	// Get user permissions
 	permissions, err := h.adminService.GetPermissionsForUser(c.Request.Context(), user)
 	if err != nil {
-		permissions = []string{}
+		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		return
 	}
 
 	response.Success(c, gin.H{

@@ -30,6 +30,7 @@ import ForgotPasswordPage from './pages/ForgotPassword';
 import RoleManagement from './pages/RoleManagement';
 import SeatManagement from './pages/SeatManagement';
 import SettingsManagement from './pages/SettingsManagement';
+import ServerProblem from './pages/ServerProblem';
 import SessionManagement from './pages/SessionManagement';
 import SwaggerPage from './pages/SwaggerPage';
 import TenantManagement from './pages/TenantManagement';
@@ -47,7 +48,7 @@ const App: React.FC = () => {
   const t = useT();
   const { locale, setLocale } = useLocale();
   const { themeMode, setThemeMode } = usePortalTheme();
-  const { user, loading, logout, isAuthenticated, hasPermission, isSuperAdmin, teamPortal, planReadFailed, updatePlan } = useAuth();
+  const { user, loading, restoreError, logout, isAuthenticated, hasPermission, isSuperAdmin, teamPortal, planReadFailed, updatePlan } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
   const isStandaloneSwagger = location.pathname === '/swagger';
@@ -222,6 +223,10 @@ const App: React.FC = () => {
         <Spin size="large" />
       </div>
     );
+  }
+
+  if (restoreError) {
+    return <ServerProblem error={restoreError} onSignOut={logout} />;
   }
 
   if (!isAuthenticated) {

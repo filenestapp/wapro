@@ -1,11 +1,13 @@
 package middleware
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/wa-plus/wa-plus-extension/server/internal/api/response"
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
@@ -22,11 +24,15 @@ func AdminAuthRequired(adminService *services.AdminAuthService) gin.HandlerFunc 
 	return func(c *gin.Context) {
 		if apiKeyValue := extractAdminAPIKey(c); apiKeyValue != "" {
 			user, apiKey, err := adminService.ValidateAPIKey(c.Request.Context(), apiKeyValue)
-			if err != nil {
+			if errors.Is(err, services.ErrInvalidAPIKey) {
 				c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 					"error":   "unauthorized",
 					"message": "Invalid or expired API key",
 				})
+				return
+			}
+			if err != nil {
+				response.InternalServerError(c, "Something went wrong. Please try again later.", err)
 				return
 			}
 
@@ -57,11 +63,16 @@ func AdminAuthRequired(adminService *services.AdminAuthService) gin.HandlerFunc 
 		}
 
 		user, err := adminService.ValidateSession(c.Request.Context(), token)
-		if err != nil {
+		if errors.Is(err, services.ErrInvalidSession) {
 			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
 				"error":   "unauthorized",
 				"message": "Invalid or expired token",
 			})
+			return
+		}
+		if err != nil {
+			// The Admin Portal ends the session on 401.
+			response.InternalServerError(c, "Something went wrong. Please try again later.", err)
 			return
 		}
 

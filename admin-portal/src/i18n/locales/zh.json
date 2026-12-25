@@ -882,6 +882,8 @@
   "billing.upgrade.difference": "只补本期剩余天数的差价。确认前，Stripe 会显示准确金额。",
   "billing.upgrade.newYear": "新的一年从今天算起，没用完的 Pro 费用会减掉。确认前，Stripe 会显示准确金额。",
   "billing.upgrade.yearly": "你的 Pro 按年付费，所以 Business 也按年付费。只补本期剩余天数的差价。确认前，Stripe 会显示准确金额。",
+  "serverProblem.title": "暂时打不开管理后台",
+  "serverProblem.signedIn": "你仍处于登录状态。",
   "checkout.success.title": "已提交",
   "checkout.success.text": "Stripe 已收到你的付款或改动。付款成功后，方案通常在一分钟内更新；如果付款没有成功，方案保持不变。你可以关闭这个页面，回到 WA Pro 继续使用。",
   "checkout.canceled.title": "没有任何改动",

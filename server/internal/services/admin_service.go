@@ -139,9 +139,12 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 	tenantCode := strings.TrimSpace(req.TenantCode)
 	if tenantCode != "" {
 		loginTenant, err = s.resolveActiveTenantByCode(ctx, tenantCode)
-		if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, ErrInvalidCredentials) {
 			compareNoPassword(req.Password)
 			return nil, ErrInvalidCredentials
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
 
@@ -177,6 +180,11 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 		}
 	}
 
+	permissions, err := s.GetPermissionsForUser(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+
 	// Generate session token
 	token, err := s.generateSessionToken()
 	if err != nil {
@@ -206,13 +214,6 @@ func (s *AdminAuthService) Login(ctx context.Context, req LoginRequest, ipAddres
 		// Log error but don't fail the login
 	}
 
-	// Get permissions
-	permissions, err := s.GetPermissionsForUser(ctx, user)
-	if err != nil {
-		// Log error but don't fail the login
-		permissions = []string{}
-	}
-
 	return &LoginResponse{
 		Token:       token,
 		User:        s.toUserInfo(user),
@@ -229,7 +230,7 @@ func (s *AdminAuthService) SessionResponse(ctx context.Context, token string) (*
 	}
 	permissions, err := s.GetPermissionsForUser(ctx, &session.AdminUser)
 	if err != nil {
-		permissions = []string{}
+		return nil, err
 	}
 	return &LoginResponse{
 		Token:       token,

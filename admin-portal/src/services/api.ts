@@ -615,6 +615,22 @@ class ApiService {
     return expectShape(res, isRecord(res) && isAdminProfile(res.user) && isPermissionList(res.permissions));
   }
 
+  /**
+   * The profile of the stored session, or null when that session is over. Any other problem is
+   * thrown and leaves the session stored: it says nothing about the session.
+   */
+  async restoreSession() {
+    try {
+      // An ended session shows the login page at the requested address, not at /login.
+      return await this.me({ skipAuthRedirect: true });
+    } catch (error) {
+      const { status, response } = error as { status?: number; response?: { status?: number } };
+      if ((status ?? response?.status) !== 401) throw error;
+      this.clearAuth();
+      return null;
+    }
+  }
+
   // Admin用户管理 (管理员账户)
   async getAdminUsers(page = 1, pageSize = 20) {
     return this.requestWithPagination<any[]>({

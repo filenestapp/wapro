@@ -289,7 +289,7 @@ func TestPublicAuthRoutesMySQL(t *testing.T) {
 	db := open(name)
 	// Every table the public auth routes reach: identities and workspaces, codes and the budget
 	// row their transactions lock first, the admin credentials a reset revokes, and the plans.
-	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.EmailVerificationCode{}, &models.AccountEmailBudget{}, &models.AdminUser{}, &models.AdminSession{}, &models.AdminAPIKey{}, &models.Plan{}, &models.Subscription{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.EmailVerificationCode{}, &models.AccountEmailBudget{}, &models.AdminUser{}, &models.AdminRole{}, &models.AdminSession{}, &models.AdminAPIKey{}, &models.Plan{}, &models.Subscription{}); err != nil {
 		t.Fatal(err)
 	}
 	create := func(v any) {

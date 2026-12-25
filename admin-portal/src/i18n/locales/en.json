@@ -882,6 +882,8 @@
   "billing.upgrade.difference": "You pay only the difference for the rest of this period. Stripe shows the exact amount before you confirm.",
   "billing.upgrade.newYear": "A new year starts today. The unused part of Pro is deducted. Stripe shows the exact amount before you confirm.",
   "billing.upgrade.yearly": "You pay Pro by the year, so Business is billed by the year too. You pay only the difference for the rest of this period, and Stripe shows the exact amount before you confirm.",
+  "serverProblem.title": "The admin portal could not open",
+  "serverProblem.signedIn": "You are still signed in.",
   "checkout.success.title": "Thank you",
   "checkout.success.text": "Stripe received your payment or change. Your plan updates as soon as the payment goes through, usually within a minute. If it does not go through, your plan stays as it is. You can close this page and go back to WA Pro.",
   "checkout.canceled.title": "Nothing was changed",
