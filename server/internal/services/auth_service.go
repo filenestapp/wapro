@@ -26,7 +26,14 @@ var (
 	ErrEmailExists    = errors.New("email already registered")
 	ErrWeakPassword   = errors.New("password must be at least 8 characters")
 	ErrTenantInactive = errors.New("workspace is inactive")
+	// Refused requests to bind a WhatsApp number.
+	ErrExternalIDRequired = errors.New("externalId is required")
+	ErrExternalIDTooLong  = errors.New("externalId is too long")
+	ErrWorkspaceRequired  = errors.New("please sign in to a workspace first")
 )
+
+// maxExternalIDLength is the size of users.external_id.
+const maxExternalIDLength = 191
 
 type IdentifyUserRequest struct {
 	ExternalID   string `json:"externalId"`
@@ -289,17 +296,33 @@ func (s *AuthService) ShouldRefreshToken(claims *JWTClaims) bool {
 	return remainingTime < s.refreshThreshold
 }
 
+// activeTenant reads a workspace that can be used. A missing or inactive workspace answers
+// ErrTenantInactive. A failed read says nothing about the workspace and returns its own error.
+func (s *AuthService) activeTenant(ctx context.Context, id uint) (*models.Tenant, error) {
+	tenant, err := s.tenantRepo.FindByID(ctx, id)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
+	if err != nil || tenant == nil || !tenant.IsActive {
+		return nil, ErrTenantInactive
+	}
+	return tenant, nil
+}
+
 // RefreshToken generates a new token if the current one should be refreshed
 func (s *AuthService) RefreshToken(tokenString string) (string, int64, bool, error) {
 	claims, err := s.ValidateToken(tokenString)
 	if err != nil {
-		return "", 0, false, err
+		return "", 0, false, ErrInvalidToken
 	}
 
 	ctx := context.Background()
 	user, err := s.userRepo.FindByID(ctx, claims.UserID)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", 0, false, ErrInvalidToken
+	}
+	if err != nil {
+		return "", 0, false, err
 	}
 	if user.Status != "" && !strings.EqualFold(user.Status, "active") {
 		return "", 0, false, ErrInvalidToken
@@ -311,9 +334,12 @@ func (s *AuthService) RefreshToken(tokenString string) (string, int64, bool, err
 		return "", 0, false, ErrInvalidToken
 	}
 	if user.TenantID != 0 {
-		tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
-		if err != nil || !tenant.IsActive {
+		_, err := s.activeTenant(ctx, user.TenantID)
+		if errors.Is(err, ErrTenantInactive) {
 			return "", 0, false, ErrInvalidToken
+		}
+		if err != nil {
+			return "", 0, false, err
 		}
 	}
 
@@ -811,6 +837,9 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 		return nil, ErrInvalidCredentials
 	}
 	user, err := s.userRepo.FindForLogin(ctx, normalized)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	if err != nil || user == nil || user.Password == "" {
 		compareNoPassword(password)
 		return nil, ErrInvalidCredentials
@@ -828,9 +857,9 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 	if user.TenantID == 0 {
 		return nil, ErrInvalidCredentials
 	}
-	tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
-	if err != nil || tenant == nil || !tenant.IsActive {
-		return nil, ErrTenantInactive
+	tenant, err := s.activeTenant(ctx, user.TenantID)
+	if err != nil {
+		return nil, err
 	}
 
 	now := time.Now().UTC()
@@ -847,8 +876,11 @@ func (s *AuthService) LoginWithEmail(ctx context.Context, email, password string
 // BindWhatsAppAccount resolves a user by ID for internal callers.
 func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req BindWhatsAppRequest) (*SelfServeAuthResult, error) {
 	user, err := s.userRepo.FindByID(ctx, userID)
-	if err != nil {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, ErrUserNotFound
+	}
+	if err != nil {
+		return nil, err
 	}
 	return s.BindAuthenticatedWhatsAppAccount(ctx, user, req)
 }
@@ -857,14 +889,17 @@ func (s *AuthService) BindWhatsAppAccount(ctx context.Context, userID uint, req 
 func (s *AuthService) BindAuthenticatedWhatsAppAccount(ctx context.Context, user *models.User, req BindWhatsAppRequest) (*SelfServeAuthResult, error) {
 	extID := strings.TrimSpace(req.ExternalID)
 	if extID == "" {
-		return nil, errors.New("externalId is required")
+		return nil, ErrExternalIDRequired
+	}
+	if utf8.RuneCountInString(extID) > maxExternalIDLength {
+		return nil, ErrExternalIDTooLong
 	}
 	if user == nil || user.ID == 0 || user.TenantID == 0 {
-		return nil, errors.New("please sign in to a workspace first")
+		return nil, ErrWorkspaceRequired
 	}
-	tenant, err := s.tenantRepo.FindByID(ctx, user.TenantID)
-	if err != nil || tenant == nil || !tenant.IsActive {
-		return nil, ErrTenantInactive
+	tenant, err := s.activeTenant(ctx, user.TenantID)
+	if err != nil {
+		return nil, err
 	}
 	patch := repositories.WhatsAppProfileUpdate{
 		DisplayName: profileValue(req.DisplayName), Phone: profileValue(req.Phone),
@@ -1000,6 +1035,9 @@ func (s *AuthService) buildSelfServeAuthResult(ctx context.Context, user *models
 	}
 	// Recheck membership before applying the workspace's grants.
 	current, err := s.userRepo.FindByID(ctx, user.ID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, err
+	}
 	if err != nil || current == nil || current.TenantID != tenant.ID {
 		return nil, ErrUserNotFound
 	}
@@ -1119,15 +1157,21 @@ func (s *AuthService) getDefaultPermissions(role string) map[string]bool {
 // A credential change between this check and signing also invalidates the token.
 func (s *AuthService) IssueWhatsAppLoginToken(ctx context.Context, proved *models.User) (string, int64, error) {
 	current, err := s.userRepo.FindByID(ctx, proved.ID)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", 0, err
+	}
 	if err != nil || current == nil || current.TenantID != proved.TenantID ||
 		current.CredentialVersion != proved.CredentialVersion || current.ExternalID != proved.ExternalID ||
 		current.Phone != proved.Phone {
 		return "", 0, ErrInvalidToken
 	}
 	if proved.TenantID != 0 {
-		tenant, err := s.tenantRepo.FindByID(ctx, proved.TenantID)
-		if err != nil || tenant == nil || !tenant.IsActive {
+		_, err := s.activeTenant(ctx, proved.TenantID)
+		if errors.Is(err, ErrTenantInactive) {
 			return "", 0, ErrInvalidToken
+		}
+		if err != nil {
+			return "", 0, err
 		}
 	}
 	return s.signAccessToken(proved.ID, proved.TenantID, proved.CredentialVersion)
