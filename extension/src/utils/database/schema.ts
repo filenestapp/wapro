@@ -157,7 +157,7 @@ const versionPatches: Record<number, StoreSchema> = {
  * it is not part of any sync.
  */
 export interface DbChatUpload {
-  /** Workspace and user, for example "3/7". */
+  /** Workspace and user, for example "3:7". */
   account: string;
   chatId: string;
   /** The newest uploaded message. Older ones may be missing: see backfill and missedSince. */

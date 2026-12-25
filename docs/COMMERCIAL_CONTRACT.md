@@ -287,7 +287,7 @@ A synced record belongs to the seat that uploads it. Templates, knowledge base e
 
 `POST /api/user/sync/actions` and `POST /api/user/sync/plugins` need the same fields as `POST /api/user/actions` and `POST /api/user/plugins`, and `id` and `updatedAt`. A record that the server cannot store does not stop the others: its ID is in `rejected` (`string[]`, `""` without a readable ID) next to `synced` and `conflicts`. Clients do not treat such a record as uploaded.
 
-`POST /api/user/sync/todos` lists in `skipped` (`string[]`, a blank text for a to-do without an ID) the IDs of the to-dos that cannot be stored as they were sent. Clients do not keep sending such a to-do until it changes on the device or in the cloud. The older routes `/api/todos` and `/api/sync/todos` no longer exist; clients use `/api/user/todos` and `/api/user/sync/todos`.
+`POST /api/user/sync/todos` lists in `skipped` (`string[]`) the IDs of the to-dos that cannot be stored as they were sent. Clients do not keep sending such a to-do until it changes on the device or in the cloud. The older routes `/api/todos` and `/api/sync/todos` no longer exist; clients use `/api/user/todos` and `/api/user/sync/todos`.
 
 ### 4.2 Billing & Stripe (`/api/billing/*`, `/api/webhooks/stripe`)
 
