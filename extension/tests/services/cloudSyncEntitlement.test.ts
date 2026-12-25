@@ -1,3 +1,4 @@
+import { saveSession } from '../helpers/session';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({ turnedOn: true as boolean | null }));
@@ -49,7 +50,7 @@ describe('cloud sync follows the plan', () => {
 
   beforeEach(async () => {
     localStorage.clear();
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 3 }, tenant: { id: 7 } }));
+    saveSession({ user: { id: 3 }, tenant: { id: 7 } });
     mocks.turnedOn = true;
     await syncQueue.clearQueue();
     vi.clearAllMocks();

@@ -1,3 +1,4 @@
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
@@ -168,7 +169,9 @@ describe('desktop CDP polish fixes', () => {
   });
 
   it('closes AuthModal promptly when WhatsApp lookup hangs past 2500ms timeout', async () => {
+    setOpenNumber('6580001111@c.us');
     vi.spyOn(authService, 'login').mockResolvedValue({ token: 'tok' });
+    const bind = vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
     vi.spyOn(billingService, 'getSubscription').mockResolvedValue(null);
     const getUserSpy = vi.spyOn(whatsappService, 'getCurrentUser').mockImplementation(() => new Promise(() => {}));
 
@@ -190,6 +193,7 @@ describe('desktop CDP polish fixes', () => {
 
       await vi.advanceTimersByTimeAsync(2600);
       expect(getUserSpy).toHaveBeenCalledWith(false);
+      expect(bind.mock.calls[0][0]).toEqual({ id: '6580001111@c.us' });
       expect(screen.queryByRole('dialog')).toBeNull();
     } finally {
       vi.useRealTimers();

@@ -1,3 +1,4 @@
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -28,6 +29,11 @@ const renderModal = () => render(
 
 const jwt = (payload) =>
   `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(payload), 'utf8').toString('base64url')}.sig`;
+
+beforeEach(() => {
+  setOpenNumber('6580001111@c.us');
+  vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
+});
 
 describe('AuthModal Google entry (desktop availability & Chrome single-flight)', () => {
   beforeEach(() => {

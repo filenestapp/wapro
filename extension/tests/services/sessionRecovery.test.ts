@@ -1,3 +1,5 @@
+import { readSession } from '../../src/services/auth/sessionStore';
+import { savedToken, saveSession } from '../helpers/session';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { appStartupManager } from '../../src/services/appStartupManager';
 import { authService } from '../../src/services/authService';
@@ -14,12 +16,9 @@ const manager = appStartupManager as any;
 const seat = { id: 'one@c.us', name: 'One' };
 const user = { id: 41, externalId: seat.id, role: 'owner' };
 const tenant = { id: 7 };
-const session = JSON.stringify({ user, tenant, expiresAt: 2_000_000_000 });
-const credentials = {
-  'wa-plus-auth-token': 'access-fixture',
-  'wapro-refresh-token': 'refresh-fixture',
-  'wapro-auth-session': session,
-};
+const session = { token: 'access-fixture', refreshToken: 'refresh-fixture', user, tenant, expiresAt: 2_000_000_000 };
+const save = (value: object = {}) => saveSession({ ...session, ...value }, seat.id);
+const token = () => savedToken(seat.id);
 const http = (status: number, data?: object, code: string | number = status) =>
   Response.json({ code: status === 200 ? 0 : code, data }, { status });
 const bound = () => http(200, { token: 'bound-fixture', user, tenant, permissions: {} });
@@ -39,7 +38,7 @@ describe('commercial startup during an API outage', () => {
     vi.spyOn(manager, 'handleOnlineInitialization').mockResolvedValue(undefined);
     authService.logout();
     localStorage.clear();
-    Object.entries(credentials).forEach(([key, value]) => localStorage.setItem(key, value));
+    save();
     fetchMock.mockReset().mockRejectedValue(new TypeError('Failed to fetch'));
     vi.stubGlobal('fetch', fetchMock);
   });
@@ -70,7 +69,7 @@ describe('commercial startup during an API outage', () => {
     expect(authService.getUserId()).toBe(user.id);
     expect(authService.getState().isOnline).toBe(false);
     expect(authService.getState().lastPermissions?.operations).toEqual(defaultExtensionOperations);
-    for (const [key, value] of Object.entries(credentials)) expect(localStorage.getItem(key)).toBe(value);
+    expect(readSession(seat.id)).toEqual(session);
     expect(manager.getState().authStatus).toBe('offline');
     expect(manager.rebuildSyncQueue).not.toHaveBeenCalled();
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
@@ -78,7 +77,7 @@ describe('commercial startup during an API outage', () => {
     await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
     expect(fetchMock.mock.calls[1][1].headers.Authorization).toBe('Bearer access-fixture');
-    expect(localStorage.getItem('wa-plus-auth-token')).toBe('bound-fixture');
+    expect(token()).toBe('bound-fixture');
     expect(manager.needsRestartForSync()).toBe(false);
     expect(manager.rebuildSyncQueue).toHaveBeenCalledOnce();
     expect(manager.handleOnlineInitialization).toHaveBeenCalledOnce();
@@ -93,7 +92,7 @@ describe('commercial startup during an API outage', () => {
     await appStartupManager.initialize(seat);
     expect(reauth).not.toHaveBeenCalled();
     expect(authService.isAuthenticated()).toBe(false);
-    for (const key of Object.keys(credentials)) expect(localStorage.getItem(key)).toBeNull();
+    expect(readSession(seat.id)).toBeNull();
     await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
   });
@@ -110,9 +109,7 @@ describe('commercial startup during an API outage', () => {
   });
 
   it('keeps a valid lease only until expiry during repeated outages', async () => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({
-      ...JSON.parse(session), permissions: { pages: {}, operations: { messageFunctions: true } },
-    }));
+    save({ permissions: { pages: {}, operations: { messageFunctions: true } } });
     const exp = Math.floor(Date.now() / 1000) + 20;
     const claims = btoa(JSON.stringify({ exp, operations: { messageFunctions: true } }));
     const snapshot = JSON.stringify({ tenantId: tenant.id, entitlementToken: 'fixture.' + claims + '.fixture' });
@@ -134,7 +131,7 @@ describe('commercial startup during an API outage', () => {
     await appStartupManager.initialize(seat);
     await tick();
     expect(authService.isAuthenticated()).toBe(false);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    expect(token()).toBeNull();
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
   });
 
@@ -151,8 +148,8 @@ describe('commercial startup during an API outage', () => {
     window.removeEventListener('billing:open-auth', onOpen);
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
     expect(authService.isAuthenticated()).toBe(false);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
-    expect(opened.mock.calls).toEqual([[{ mode: 'login', noticeKey }]]);
+    expect(token()).toBeNull();
+    expect(opened.mock.calls).toEqual([[expect.objectContaining({ mode: 'login', noticeKey })]]);
   });
 
   it('asks before a further number takes a seat, and stays local until the answer', async () => {
@@ -365,8 +362,7 @@ describe('commercial startup during an API outage', () => {
       appStartupManager.keepConnecting();
       appStartupManager.keepConnecting();
       await tick();
-      expect(calls()).toEqual([]);
-      await tick();
+      // The number is enough, WhatsApp may name the rest later.
       expect(calls()).toEqual(['bind-whatsapp']);
       expect(waits()).toBe(true);
       fetchMock.mockResolvedValueOnce(bound());
@@ -398,8 +394,8 @@ describe('commercial startup during an API outage', () => {
       it.each([
         ['a full workspace', full, true, ['upgrade']],
         ['a refused number', () => http(403, {}, 'SEAT_DISABLED'), false, ['authSeatDisabled']],
-        ['a refusal without a reason', () => http(403), false, ['authSignInToContinue']],
-        ['an ended sign-in', () => http(401), false, ['authSignInToContinue']],
+        ['a refusal without a reason', () => http(403), false, ['authSignInAgain']],
+        ['an ended sign-in', () => http(401), false, ['authSignInAgain']],
         ['an email that is not verified', () => http(403, {}, 'EMAIL_VERIFICATION_REQUIRED'), true, []],
         ['an error of the server that looks like a refusal', () => http(400), true, ['error 400']],
         ['the question', ask, true, ['question']],
@@ -569,12 +565,12 @@ describe('commercial startup during an API outage', () => {
     await appStartupManager.initialize(seat);
     await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'identify']);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    expect(token()).toBe('access-fixture');
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
   it('does not recurse into startup when refresh and bind both reject the token', async () => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant, expiresAt: 1 }));
+    save({ expiresAt: 1 });
     const reauth = vi.fn().mockResolvedValue(false);
     apiClient.setUnauthorizedHandler(reauth);
     fetchMock.mockResolvedValueOnce(http(401)).mockResolvedValueOnce(http(401))
@@ -594,7 +590,7 @@ describe('commercial startup during an API outage', () => {
     window.dispatchEvent(new Event('auth:network-recovered'));
     await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp']);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    expect(token()).toBe('access-fixture');
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
@@ -627,7 +623,7 @@ describe('commercial startup during an API outage', () => {
     await tick();
     expect(calls()).toEqual(['bind-whatsapp', 'bind-whatsapp', 'identify']);
     expect(authService.isAuthenticated()).toBe(false);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    expect(token()).toBeNull();
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
@@ -647,14 +643,14 @@ describe('commercial startup during an API outage', () => {
   });
 
   it.each(['network', 'service unavailable'])('defers binding a stale token on refresh failure (%s)', async kind => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant, expiresAt: 1 }));
+    save({ expiresAt: 1 });
     fetchMock.mockImplementationOnce(() => kind === 'network'
       ? Promise.reject(new TypeError('Failed to fetch')) : http(503, {}, 'UNAVAILABLE'));
     fetchMock.mockResolvedValueOnce(http(401, {}, 'REJECTED'));
     await appStartupManager.initialize(seat);
     expect(calls()).toEqual(['refresh-token']);
     expect(authService.isAuthenticated()).toBe(true);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    expect(token()).toBe('access-fixture');
     fetchMock.mockReset()
       .mockResolvedValueOnce(http(200, { refreshRequired: true, token: 'fresh', expiresAt: 2_000_000_000 }))
       .mockResolvedValueOnce(bound());
@@ -670,7 +666,7 @@ describe('commercial startup during an API outage', () => {
       .mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await tick();
     expect(authService.isAuthenticated()).toBe(false);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    expect(token()).toBeNull();
     fetchMock.mockResolvedValueOnce(http(200, { guest: true }));
     window.dispatchEvent(new Event('online'));
     await vi.advanceTimersByTimeAsync(0);
@@ -694,7 +690,7 @@ describe('commercial startup during an API outage', () => {
   });
 
   it('discards a late refresh after sign-out without sending a bind', async () => {
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user, tenant, expiresAt: 1 }));
+    save({ expiresAt: 1 });
     let finish!: (value: Response) => void;
     fetchMock.mockImplementationOnce(() => new Promise<Response>(resolve => { finish = resolve; }));
     const startup = appStartupManager.initialize(seat);
@@ -717,7 +713,7 @@ describe('commercial startup during an API outage', () => {
     window.dispatchEvent(new Event('online'));
     await tick();
     expect(calls()).toEqual(['bind-whatsapp']);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBe('access-fixture');
+    expect(token()).toBe('access-fixture');
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
   });
 
@@ -742,7 +738,7 @@ describe('commercial startup during an API outage', () => {
     finish(bound());
     await tick();
     expect(authService.isAuthenticated()).toBe(false);
-    expect(localStorage.getItem('wa-plus-auth-token')).toBeNull();
+    expect(token()).toBeNull();
     expect(manager.handleOnlineInitialization).not.toHaveBeenCalled();
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });

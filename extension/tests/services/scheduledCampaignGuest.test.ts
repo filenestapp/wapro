@@ -1,3 +1,5 @@
+import { saveSession } from '../helpers/session';
+import { sessionKey } from '../../src/services/auth/sessionStore';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const store = vi.hoisted(() => ({ campaigns: new Map<string, any>(), sends: [] as string[] }));
@@ -132,7 +134,7 @@ describe('scheduled campaigns and the guest limit', () => {
     vi.mocked(authService.getState).mockReturnValue({
       lastPermissions: { operations: { 'bulk-message:send': true } }, userAuth: { tenant: { id: 7 } },
     } as any);
-    const session = (id: number) => localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id }, tenant: { id: 7 } }));
+    const session = (id: number) => saveSession({ user: { id }, tenant: { id: 7 } });
     session(1);
     vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('quota'); });
     cacheSubscriptionSnapshot({ tenantId: 7, features: { bulk_campaigns: true } } as any);
@@ -145,7 +147,7 @@ describe('scheduled campaigns and the guest limit', () => {
     session(1);
     expect(getCachedSubscriptionSnapshot()).not.toBeNull();
     // The storage refused the session too.
-    localStorage.removeItem('wapro-auth-session');
+    localStorage.removeItem(sessionKey('6580001111@c.us'));
     expect(getCachedSubscriptionSnapshot()).not.toBeNull();
     cacheSubscriptionSnapshot(null);
     expect(getCachedSubscriptionSnapshot()).toBeNull();
@@ -154,9 +156,9 @@ describe('scheduled campaigns and the guest limit', () => {
   it('keeps the unsaved plan when only a later try saves the session', () => {
     vi.mocked(localStorage.setItem).mockImplementationOnce(() => { throw new Error('quota'); });
     cacheSubscriptionSnapshot({ tenantId: 7, features: { bulk_campaigns: true } } as any);
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 1 }, tenant: { id: 7 } }));
+    saveSession({ user: { id: 1 }, tenant: { id: 7 } });
     expect(getCachedSubscriptionSnapshot()).not.toBeNull();
-    localStorage.setItem('wapro-auth-session', JSON.stringify({ user: { id: 1 }, tenant: { id: 8 } }));
+    saveSession({ user: { id: 1 }, tenant: { id: 8 } });
     expect(getCachedSubscriptionSnapshot()).toBeNull();
     cacheSubscriptionSnapshot(null);
   });

@@ -12,6 +12,7 @@
 // Every test prints its observed states as one ROLE-REPLAY line.
 //
 // Run: cd <export>/extension && node_modules/.bin/vitest run tests/services/automationRoleReplay.test.ts
+import { savedAccount, setOpenNumber } from '../../src/services/auth/sessionStore';
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import { EMAIL_VERIFICATION_REQUIRED_EVENT, apiClient } from '../../src/services/apiClient';
 import {
@@ -128,7 +129,10 @@ const loginResponse = (tenantId: number, key: string, permissions: ExtensionPerm
   ...(subscription ? { subscription } : {}),
 });
 
-const signIn = (key: string) => authService.login({ email: `synthetic-${key}@example.invalid`, password: 'synthetic-password' });
+const signIn = (key: string) => {
+  setOpenNumber('6580001111@c.us');
+  return authService.login({ email: `synthetic-${key}@example.invalid`, password: 'synthetic-password' });
+};
 
 const deferred = <T>() => {
   let resolve!: (value: T) => void;
@@ -532,7 +536,7 @@ describe('automation role replay: the #126 role-refresh finding', () => {
     expect(afterLateReply.published).toEqual(view(FREE_ROLE));
     expect(afterLateReply.plan.lease).toBeNull();
     expect(getCachedSubscriptionSnapshot()).toBeNull();
-    expect(JSON.parse(localStorage.getItem('wapro-auth-session')!).tenant.id).toBe(73);
+    expect(savedAccount()!.tenant.id).toBe(73);
     expect.soft(afterLateReply.plan.tenantId, 'the previous workspace’s plan must not be installed under a new token').not.toBe(42);
     expect.soft(afterLateReply.access, 'the previous workspace’s plan must not widen access under a new token').toEqual(NONE);
     onlyRoutes(calls, ['/auth/login', '/billing/subscription']);

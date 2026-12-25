@@ -1,11 +1,12 @@
+import { setOpenNumber } from '../../src/services/auth/sessionStore';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import '@testing-library/jest-dom/vitest';
 import { TranslationProvider } from '../../src/hooks/useTranslation';
 import AuthModal from '../../src/components/billing/AuthModal';
+import { StaleSignInError, authService } from '../../src/services/authService';
 import { appStartupManager } from '../../src/services/appStartupManager';
-import { authService } from '../../src/services/authService';
 import { billingService, cacheSubscriptionSnapshot } from '../../src/services/billingService';
 import { whatsappService } from '../../src/services/whatsapp';
 import { APIError } from '../../src/services/apiClient';
@@ -22,6 +23,11 @@ const renderModal = () => render(
 );
 
 const jwt = (payload) => `e30.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+
+beforeEach(() => {
+  setOpenNumber('6580001111@c.us');
+  vi.spyOn(authService, 'bindWhatsApp').mockResolvedValue({});
+});
 
 describe('AuthModal email code, reset and Google', () => {
   beforeEach(() => {
@@ -261,7 +267,7 @@ describe('AuthModal email code, reset and Google', () => {
     fireEvent.change(screen.getByLabelText('Confirm new password'), { target: { value: 'newpassword1' } });
     fireEvent.click(screen.getByRole('button', { name: 'Reset password' }));
     await waitFor(() => expect(reset).toHaveBeenCalledWith({ email: 'ana@example.com', code: '654321', newPassword: 'newpassword1' }));
-    expect(await screen.findByRole('status')).toHaveTextContent('Your password was reset.');
+    expect(await screen.findByText(/Your password was reset\./)).toHaveAttribute('role', 'status');
     expect(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' })).toBeInTheDocument();
   });
 
@@ -404,35 +410,11 @@ describe('AuthModal email code, reset and Google', () => {
       expect(confirmations()).toEqual([false, true, true]);
     });
 
-    it('is asked about again when another number is open by then', async () => {
-      bind.mockRejectedValueOnce(asks()).mockRejectedValueOnce(asks({ seatsUsed: 2 }));
-      await signIn();
-      whatsappService.getCurrentUser.mockResolvedValue({ id: '6580002222@c.us' });
-      press('Use a seat');
-      expect(await screen.findByText(/6580002222 is new in your workspace/)).toHaveFocus();
-      expect(screen.queryByText(/seats are in use/)).not.toBeInTheDocument();
-      expect(confirmations()).toEqual([false, false]);
-    });
-
     it('has the focus and names the dialog, so that Enter presses nothing', async () => {
       bind.mockRejectedValueOnce(asks());
       await signIn();
       expect(screen.getByText(question)).toHaveFocus();
       expect(screen.getByRole('dialog')).toHaveAccessibleDescription(question);
-    });
-
-    it('stays open with a reason while the number cannot be read', async () => {
-      bind.mockRejectedValueOnce(asks()).mockResolvedValueOnce({});
-      await signIn();
-      whatsappService.getCurrentUser.mockResolvedValue(null);
-      press('Use a seat');
-      expect(await screen.findByRole('alert')).toHaveTextContent('WhatsApp could not connect.');
-      expect(screen.getByText(question)).toBeInTheDocument();
-      expect(bind).toHaveBeenCalledOnce();
-      whatsappService.getCurrentUser.mockResolvedValue({ id: '6580001111@c.us' });
-      press('Use a seat');
-      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
-      expect(confirmations()).toEqual([false, true]);
     });
 
     it('does not count for a sign-in that came after the yes', async () => {
@@ -495,27 +477,111 @@ describe('AuthModal email code, reset and Google', () => {
     });
   });
 
-  it.each(['the number is not known', 'connecting failed and the dialog was closed'])('goes on connecting later when %s', async (why) => {
+  it('goes on connecting later when that failed and the dialog was closed', async () => {
     const later = vi.spyOn(appStartupManager, 'keepConnecting').mockImplementation(() => {});
-    const failed = why.startsWith('connecting');
     vi.spyOn(authService, 'login').mockResolvedValue({});
-    if (failed) {
-      vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580001111@c.us' });
-      vi.spyOn(authService, 'bindWhatsApp').mockRejectedValue(new Error('timeout'));
-    }
+    authService.bindWhatsApp.mockRejectedValue(new Error('timeout'));
     renderModal();
     open({ mode: 'login' });
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' }));
-    if (failed) {
-      await screen.findByRole('button', { name: 'Retry WhatsApp connection' });
-      // The person can try again there.
-      expect(later).not.toHaveBeenCalled();
-      fireEvent.keyDown(window, { key: 'Escape' });
-    }
+    await screen.findByRole('button', { name: 'Retry WhatsApp connection' });
+    // The person can try again there.
+    expect(later).not.toHaveBeenCalled();
+    fireEvent.keyDown(window, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(later).toHaveBeenCalledOnce();
+  });
+
+  describe('the open number', () => {
+    const fill = async () => {
+      open({ mode: 'login' });
+      fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'ana@example.com' } });
+      fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'longpassword' } });
+    };
+    const button = () => screen.getByRole('button', { name: 'Sign In & Connect WhatsApp' });
+    let login;
+    let giveUp;
+    beforeEach(() => {
+      login = vi.spyOn(authService, 'login').mockResolvedValue({});
+      giveUp = vi.spyOn(appStartupManager, 'giveUpSignIn').mockResolvedValue(undefined);
+    });
+
+    it('has to be known before the sign-in', async () => {
+      act(() => setOpenNumber(null));
+      renderModal();
+      await fill();
+      expect(button()).toBeDisabled();
+      fireEvent.submit(button().closest('form'));
+      expect(login).not.toHaveBeenCalled();
+      act(() => setOpenNumber('6580001111@c.us'));
+      expect(button()).toBeEnabled();
+    });
+
+    it('is the one that is connected, also when WhatsApp names another one', async () => {
+      vi.spyOn(whatsappService, 'getCurrentUser').mockResolvedValue({ id: '6580009999@c.us', name: 'Other' });
+      renderModal();
+      await fill();
+      fireEvent.click(button());
+      await waitFor(() => expect(authService.bindWhatsApp).toHaveBeenCalledOnce());
+      expect(authService.bindWhatsApp.mock.calls[0][0]).toEqual({ id: '6580001111@c.us' });
+    });
+
+    it.each([
+      ['a refusal', () => new APIError('no', 403, 'SEAT_DISABLED', null, false), /has been deactivated/],
+      ['an ended sign-in', () => new APIError('no', 401, 401, null, false), 'The sign-in of ana@example.com is over. Please sign in again.'],
+      ['the end in another tab', () => new StaleSignInError(), null],
+    ])('goes back to the former account after %s', async (_, error, message) => {
+      // The former account is the signed-in one as soon as the new one is given up.
+      const name = vi.spyOn(authService, 'getAccountName').mockReturnValue('ana@example.com');
+      giveUp.mockImplementation(async () => { name.mockReturnValue('former@example.com'); });
+      authService.bindWhatsApp.mockRejectedValue(error());
+      renderModal();
+      await fill();
+      fireEvent.click(button());
+      await waitFor(() => expect(giveUp).toHaveBeenCalledOnce());
+      expect(giveUp.mock.calls[0][0]).toEqual({ id: '6580001111@c.us' });
+      if (message) expect(await screen.findByRole('alert')).toHaveTextContent(message);
+      else await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    });
+
+    it('goes back to the former account after a no', async () => {
+      renderModal();
+      open({ mode: 'login', seatQuestion: { externalId: '6580001111@c.us', phone: '6580001111' } });
+      fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+      expect(giveUp).toHaveBeenCalledOnce();
+    });
+
+    it('closes the question when its sign-in ends', async () => {
+      renderModal();
+      open({ mode: 'login', seatQuestion: { externalId: '6580001111@c.us', phone: '6580001111' } });
+      expect(await screen.findByText(/6580001111 is new in your workspace/)).toBeInTheDocument();
+      act(() => { window.dispatchEvent(new Event('auth:session-changed')); });
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+      act(() => authService.logout());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(giveUp).not.toHaveBeenCalled();
+    });
+
+    it('closes the retry when its sign-in ends', async () => {
+      authService.bindWhatsApp.mockRejectedValue(new Error('timeout'));
+      renderModal();
+      await fill();
+      fireEvent.click(button());
+      await screen.findByRole('button', { name: 'Retry WhatsApp connection' });
+      act(() => authService.logout());
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+
+    it('closes the dialog when the sign-in ended meanwhile', async () => {
+      authService.bindWhatsApp.mockImplementation(async () => { authService.logout(); throw new StaleSignInError(); });
+      renderModal();
+      await fill();
+      fireEvent.click(button());
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      expect(giveUp).not.toHaveBeenCalled();
+    });
   });
 
   it('drops the notice of a refused number at the next attempt and on the other tab', async () => {

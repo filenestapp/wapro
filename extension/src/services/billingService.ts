@@ -1,3 +1,4 @@
+import { savedAccount } from './auth/sessionStore';
 import { APIError, apiClient, EMAIL_VERIFICATION_REQUIRED_EVENT } from './apiClient';
 import {
   normalizeExtensionPermissions,
@@ -118,15 +119,11 @@ type CachedSubscription = SubscriptionSnapshot | VerificationMarker;
 // Session restoration can announce the same signed-in account after its
 // first refusal. Use only the saved account IDs, never a token or address.
 function verificationScope(): string | undefined {
-  try {
-    const session = JSON.parse(localStorage.getItem('wapro-auth-session') || 'null');
-    const user = session?.user?.id;
-    const tenant = session?.tenant?.id;
-    return Number.isSafeInteger(user) && user > 0 && Number.isSafeInteger(tenant) && tenant > 0
-      ? `${tenant}:${user}` : undefined;
-  } catch {
-    return undefined;
-  }
+  const session = savedAccount();
+  const user = Number(session?.user?.id);
+  const tenant = Number(session?.tenant?.id);
+  return Number.isSafeInteger(user) && user > 0 && Number.isSafeInteger(tenant) && tenant > 0
+    ? `${tenant}:${user}` : undefined;
 }
 
 // The last snapshot when the full storage refused it, for the account that received it. Without it

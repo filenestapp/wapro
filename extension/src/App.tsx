@@ -14,7 +14,7 @@ import { timeBasedReplyService } from './services/timeBasedReplyService';
 import whatsappService from './services/whatsapp';
 import { authService } from './services/authService';
 import { apiClient } from './services/apiClient';
-import { seatQuestion, seatRefusalKey } from './services/auth/seatRefusal';
+import { openSignIn, seatQuestion, seatRefusalKey } from './services/auth/seatRefusal';
 import { hybridDataProvider, isRemoteDataProvider } from './services/dataProvider';
 import { appStartupManager, type AppStartupState } from './services/appStartupManager';
 import Layout from './components/Layout';
@@ -251,8 +251,8 @@ function AppContent(): JSX.Element {
             const noticeKey = seatRefusalKey(error);
             if (noticeKey && generation === authService.getSessionGeneration()) {
               // As at the start: this account cannot be used with the open number.
-              authService.logout();
-              window.dispatchEvent(new CustomEvent('billing:open-auth', { detail: { mode: 'login', noticeKey } }));
+              void appStartupManager.giveUpSignIn(latestUser, currentLanguage);
+              openSignIn(noticeKey);
             }
             return false;
           }
@@ -314,9 +314,6 @@ function AppContent(): JSX.Element {
       }
       if (authState?.lastIdentifyResult?.token) {
         try {
-          const token = authState.lastIdentifyResult.token;
-          localStorage.setItem('wa-plus-auth-token', token);
-
           // Register close handler (connection is initialized in authService)
           websocketService.onClose(() => {
             debugLogger.log('WebSocket connection closed');
@@ -382,12 +379,10 @@ function AppContent(): JSX.Element {
       if (status.ready) onReady({ user: status.user });
     };
 
-    try {
-      const token = localStorage.getItem('wa-plus-auth-token');
-      if (token) apiClient.setAuthToken(token);
-    } catch {}
     whatsappService.on('ready', onReady);
     whatsappService.on('status-changed', onStatus);
+    // The desktop app reports ready only once, so after a reload the panel has to ask.
+    void whatsappService.checkStatus();
 
     return () => {
       mountedRef.current = false;

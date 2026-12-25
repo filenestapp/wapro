@@ -168,7 +168,7 @@ export const CodeInput = ({ id, email, purpose, value, onChange, error, onError,
 
 /** Second step of sign-up. The six boxes are one input, so pasting and autofill work. */
 export const SignUpCodeStep = ({
-  id, email, value, onChange, onSubmit, onChangeEmail, onSignIn, onSendingChange, error, onError, busy, locale, t,
+  id, email, value, onChange, onSubmit, onChangeEmail, onSignIn, onSendingChange, error, onError, busy, waiting, locale, t,
 }) => {
   const { sending, remaining, send } = useCodeSender({ email, purpose: 'register', locale, onSendingChange });
   const helpId = `${id}-help`;
@@ -229,7 +229,7 @@ export const SignUpCodeStep = ({
         </div>
         <button
           type="submit"
-          disabled={busy || sending}
+          disabled={busy || sending || waiting}
           className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#5B3BEA] hover:bg-[#4A2BC9] disabled:opacity-60 px-4 py-2.5 text-sm font-semibold text-white transition-colors"
         >
           {busy && <Loader2 size={16} className="animate-spin" />}
