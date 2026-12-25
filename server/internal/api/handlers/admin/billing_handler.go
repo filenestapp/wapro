@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"log"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -205,20 +206,20 @@ func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
 		return
 	}
 
-	var req struct {
-		Seats     int    `json:"seats" binding:"required"`
-		ReturnURL string `json:"returnUrl"`
-	}
+	var req services.SeatChangeRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequestError(c, err.Error())
 		return
 	}
 
-	portalURL, err := h.billingService.CreateSeatChangeSession(c.Request.Context(), tenantID, req.Seats, req.ReturnURL)
+	portalURL, err := h.billingService.CreateSeatChangeSession(c.Request.Context(), tenantID, req)
 	if err != nil {
 		switch {
 		case errors.Is(err, services.ErrStripeNotConfigured):
 			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, err.Error())
+		case errors.Is(err, services.ErrStripeUnreadable):
+			log.Printf("ERROR billing: seats of tenant %d: %v", tenantID, err)
+			response.Error(c, http.StatusServiceUnavailable, http.StatusServiceUnavailable, "Stripe could not be reached. Try again later.")
 		case errors.Is(err, services.ErrInvalidSeatCount):
 			response.BadRequestError(c, err.Error())
 		case errors.Is(err, services.ErrUpgradeRequired):
@@ -227,6 +228,12 @@ func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
 		case errors.Is(err, services.ErrSeatChangeScheduled):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SEAT_CHANGE_SCHEDULED",
 				"message": "A change of your plan is already scheduled. Remove it in the billing portal first."})
+		case errors.Is(err, services.ErrSubscriptionChanged):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_CHANGED",
+				"message": "Your plan has changed. Check the new number of seats and the price, then try again."})
+		case errors.Is(err, services.ErrRenewalCanceled):
+			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "RENEWAL_CANCELED",
+				"message": "Your plan is set to end. Resume the renewal in the billing portal before you change the seats."})
 		case errors.Is(err, services.ErrPaymentDue):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
 				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})

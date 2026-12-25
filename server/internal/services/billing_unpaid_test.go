@@ -140,7 +140,7 @@ func TestGivenUpInvoiceAndTheNextPeriod(t *testing.T) {
 		// While the paid period still runs, only the unpaid invoice stops more seats.
 		later := now
 		now = time.Now()
-		_, err = s.CreateSeatChangeSession(ctx, 7, 9, "")
+		_, err = s.CreateSeatChangeSession(ctx, 7, seatRequest(&sub, 9))
 		now = later
 		if due := errors.Is(err, ErrPaymentDue); due == (step.stored == "active") {
 			t.Errorf("%+v: change of the seats: %v", step, err)

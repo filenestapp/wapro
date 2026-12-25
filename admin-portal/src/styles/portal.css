@@ -1162,6 +1162,43 @@ button.portal-record__title:hover {
   margin-top: 12px;
 }
 
+.portal-seat-count {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  max-width: 560px;
+}
+
+.portal-seat-count__result {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+}
+
+.portal-seat-count__result:empty {
+  display: none;
+}
+
+.portal-seat-count p,
+.portal-seat-count__lines,
+.portal-seat-count__lines dd {
+  margin: 0;
+}
+
+.portal-seat-count__lines {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+
+.portal-seat-count__lines > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
 .portal-billing-plans__header {
   display: flex;
   flex-wrap: wrap;

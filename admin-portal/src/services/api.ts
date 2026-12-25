@@ -1,4 +1,5 @@
 import axios, { AxiosInstance, AxiosRequestConfig, AxiosResponse } from 'axios';
+import type { SeenSubscription } from '../config/billingPlans';
 
 declare global {
   interface Window {
@@ -76,6 +77,7 @@ export interface SubscriptionSnapshot {
   storageUsedBytes?: number;
   periodKey: string;
   trialEndsAt?: string | null;
+  currentPeriodStart?: string | null;
   currentPeriodEnd?: string | null;
   cancelAtPeriodEnd: boolean;
   hasStripeCustomer: boolean;
@@ -587,11 +589,12 @@ class ApiService {
     });
   }
 
-  async createBillingSeatChange(seats: number, returnUrl: string) {
+  /** The Stripe page that confirms a new total of seats, after the customer saw `current`. */
+  async createBillingSeatChange(seats: number, current: SeenSubscription, returnUrl: string) {
     return this.request<{ portalUrl: string }>({
       method: 'POST',
       url: '/admin/billing/seats',
-      data: { seats, returnUrl },
+      data: { seats, current, returnUrl },
     });
   }
 

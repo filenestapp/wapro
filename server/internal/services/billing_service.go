@@ -26,6 +26,9 @@ var (
 	ErrSeatLimitReached    = errors.New("whatsapp seat limit reached")
 	ErrInvalidSeatCount    = fmt.Errorf("choose a new total of at least 3 and at most %d seats", MaxBusinessSeats)
 	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
+	ErrSubscriptionChanged = errors.New("the subscription is not the one that the customer saw")
+	ErrRenewalCanceled     = errors.New("the subscription is set to end")
+	ErrStripeUnreadable    = errors.New("the subscription could not be read from stripe")
 	ErrPlanUnchanged       = errors.New("the workspace already has this plan, interval and number of seats")
 	ErrYearlyPlanOnly      = errors.New("a yearly Pro plan can only change to a yearly Business plan")
 	ErrBusinessPlanActive  = errors.New("a Business plan can only change to Pro after it has ended")
@@ -91,6 +94,7 @@ type SubscriptionSnapshot struct {
 	StorageUsedBytes     *int64          `json:"storageUsedBytes,omitempty"` // only from WithStorageUsed
 	PeriodKey            string          `json:"periodKey"`
 	TrialEndsAt          *time.Time      `json:"trialEndsAt,omitempty"`
+	CurrentPeriodStart   *time.Time      `json:"currentPeriodStart,omitempty"`
 	CurrentPeriodEnd     *time.Time      `json:"currentPeriodEnd,omitempty"`
 	CancelAtPeriodEnd    bool            `json:"cancelAtPeriodEnd"`
 	HasStripeCustomer    bool            `json:"hasStripeCustomer"`
@@ -121,6 +125,22 @@ type CheckoutSessionRequest struct {
 	CancelURL  string `json:"cancelUrl"`
 }
 
+// SeatChangeRequest asks for a new total of Business seats.
+type SeatChangeRequest struct {
+	Seats     int               `json:"seats" binding:"required"`
+	Current   *SeenSubscription `json:"current" binding:"required"`
+	ReturnURL string            `json:"returnUrl"`
+}
+
+// SeenSubscription is what the customer saw when choosing the new total of seats.
+type SeenSubscription struct {
+	Seats    int    `json:"seats" binding:"required"`
+	Interval string `json:"interval" binding:"required"`
+	// PeriodEnd is nil when the customer saw no such date.
+	PeriodEnd         *time.Time `json:"periodEnd"`
+	CancelAtPeriodEnd *bool      `json:"cancelAtPeriodEnd" binding:"required"`
+}
+
 type EntitlementClaims struct {
 	TenantID   uint            `json:"tenantId"`
 	Plan       string          `json:"plan"`
@@ -148,7 +168,7 @@ type BillingService interface {
 	CreateCheckoutSession(ctx context.Context, tenantID uint, req CheckoutSessionRequest) (string, error)
 	CreatePortalSession(ctx context.Context, tenantID uint, returnURL string) (string, error)
 	// CreateSeatChangeSession returns the Stripe page that confirms a new total of Business seats.
-	CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error)
+	CreateSeatChangeSession(ctx context.Context, tenantID uint, req SeatChangeRequest) (string, error)
 	HandleStripeWebhook(ctx context.Context, rawBody []byte, sigHeader string) error
 }
 
@@ -387,6 +407,7 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 		StorageLimitMB:       storageLimit,
 		PeriodKey:            periodKey,
 		TrialEndsAt:          sub.TrialEndsAt,
+		CurrentPeriodStart:   paidPeriodStart(sub),
 		CurrentPeriodEnd:     sub.CurrentPeriodEnd,
 		CancelAtPeriodEnd:    sub.CancelAtPeriodEnd,
 		HasStripeCustomer:    strings.TrimSpace(sub.StripeCustomerID) != "",
@@ -398,6 +419,14 @@ func (s *billingService) readSubscription(ctx context.Context, tenantID uint) (_
 		EntitlementToken:     tokenStr,
 		EntitlementExpiresAt: exp,
 	}, countErr, nil
+}
+
+// paidPeriodStart returns nil without an end: Free starts at some time, but it is no paid period.
+func paidPeriodStart(sub *models.Subscription) *time.Time {
+	if sub.CurrentPeriodEnd == nil {
+		return nil
+	}
+	return sub.CurrentPeriodStart
 }
 
 // WithStorageUsed adds what the files of the workspace take. It is read only where a client asks for its plan, because
@@ -887,7 +916,7 @@ func (s *billingService) CreatePortalSession(ctx context.Context, tenantID uint,
 	})
 }
 
-func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID uint, seats int, returnURL string) (string, error) {
+func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID uint, req SeatChangeRequest) (string, error) {
 	if s.stripeClient == nil || !s.stripeClient.IsConfigured() {
 		return "", ErrStripeNotConfigured
 	}
@@ -901,16 +930,16 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 	if s.resolveEffectivePlanCode(sub, s.nowFn()) != PlanCodeBusiness || sub.StripeSubscriptionID == "" {
 		return "", ErrUpgradeRequired
 	}
-	if seats < s.findPlanOrDefault(ctx, PlanCodeBusiness).SeatLimit || seats > MaxBusinessSeats {
+	if req.Seats < s.findPlanOrDefault(ctx, PlanCodeBusiness).SeatLimit || req.Seats > MaxBusinessSeats {
 		return "", ErrInvalidSeatCount
 	}
 
 	// Stripe holds the current quantity, and the change names its subscription item.
 	remote, err := s.stripeClient.GetSubscription(ctx, sub.StripeSubscriptionID)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("%w: %w", ErrStripeUnreadable, err)
 	}
-	if remote.paymentDue() || remote.stillUnpaid(sub) {
+	if remote.paymentDue() || remote.renewing() || remote.stillUnpaid(sub) {
 		return "", ErrPaymentDue
 	}
 	if err := s.refuseUnpaidChange(ctx, sub, remote); err != nil {
@@ -928,11 +957,29 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 	if plan.Code != PlanCodeBusiness {
 		return "", ErrUpgradeRequired
 	}
-	if item.Quantity == seats {
+	currentSeats := seatsForQuantity(*plan, item.Quantity)
+	if !req.Current.matches(remote, item, currentSeats) {
+		// The event of a change can still be on its way. What Stripe says now is stored like an event,
+		// so that the customer sees it when the page reads the plan again. An event that was stored since
+		// this request read the workspace is newer and stays.
+		err := s.storeStripeSubscription(ctx, sub, remote, false, func(changed *models.Subscription) error {
+			_, err := s.repo.UpdateUnchangedSubscription(ctx, changed)
+			return err
+		})
+		if err != nil {
+			log.Printf("ERROR billing: store the changed stripe subscription %s of tenant %d: %v", remote.ID, tenantID, err)
+		}
+		return "", ErrSubscriptionChanged
+	}
+	// A confirmed change would resume the renewal.
+	if remote.setToEnd() {
+		return "", ErrRenewalCanceled
+	}
+	if req.Seats == currentSeats {
 		return "", ErrInvalidSeatCount
 	}
 
-	returnURL = strings.TrimSpace(returnURL)
+	returnURL := strings.TrimSpace(req.ReturnURL)
 	if returnURL == "" && s.cfg != nil {
 		returnURL = s.cfg.Billing.StripePortalReturnURL
 	}
@@ -940,13 +987,25 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 		CustomerID:     remote.Customer,
 		SubscriptionID: remote.ID,
 		ItemID:         item.ID,
-		Quantity:       seats,
+		Quantity:       req.Seats,
 		ReturnURL:      returnURL,
 	})
 	if err != nil {
 		return "", err
 	}
 	return session.URL, nil
+}
+
+// matches tells whether Stripe still has the subscription that the customer saw.
+func (c *SeenSubscription) matches(remote *StripeSubscriptionObject, item *StripeSubscriptionItem, seats int) bool {
+	if c == nil || c.CancelAtPeriodEnd == nil || c.Seats != seats || *c.CancelAtPeriodEnd != remote.endsWithPeriod() {
+		return false
+	}
+	if interval := item.Price.Recurring.Interval; interval != "" && c.Interval != interval {
+		return false
+	}
+	_, periodEnd := remote.period()
+	return c.PeriodEnd == nil || c.PeriodEnd.Unix() == periodEnd
 }
 
 // seatsForQuantity returns the seats that a Stripe quantity stands for. Only Business sells
@@ -1287,6 +1346,14 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 	if err != nil {
 		return err
 	}
+	return s.storeStripeSubscription(ctx, sub, obj, deleted, func(changed *models.Subscription) error {
+		return s.repo.UpsertSubscription(ctx, changed)
+	})
+}
+
+// storeStripeSubscription changes the stored subscription to what the customer has paid for and stores it.
+func (s *billingService) storeStripeSubscription(ctx context.Context, sub *models.Subscription, obj *StripeSubscriptionObject, deleted bool, store func(*models.Subscription) error) error {
+	tenantID := sub.TenantID
 	paid := obj.paid() && !deleted
 	if !paid && (obj.ID == "" || obj.ID != sub.StripeSubscriptionID) {
 		return nil
@@ -1314,21 +1381,13 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		status = "unpaid"
 	}
 	sub.Status = status
-	sub.CancelAtPeriodEnd = obj.CancelAtPeriodEnd
+	sub.CancelAtPeriodEnd = obj.endsWithPeriod()
 	sub.HasOpenInvoice = status != "canceled" && obj.LatestInvoice != nil && obj.LatestInvoice.Status == "open"
 	if !paid {
-		return s.repo.UpsertSubscription(ctx, sub)
+		return store(sub)
 	}
 
-	periodStart, periodEnd := obj.CurrentPeriodStart, obj.CurrentPeriodEnd
-	if len(obj.Items.Data) > 0 {
-		if periodStart == 0 {
-			periodStart = obj.Items.Data[0].CurrentPeriodStart
-		}
-		if periodEnd == 0 {
-			periodEnd = obj.Items.Data[0].CurrentPeriodEnd
-		}
-	}
+	periodStart, periodEnd := obj.period()
 	if periodStart > 0 {
 		t := time.Unix(periodStart, 0).UTC()
 		sub.CurrentPeriodStart = &t
@@ -1342,6 +1401,7 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		sub.TrialEndsAt = &t
 	}
 
+	var err error
 	var resolvedPlan *models.Plan
 	var qty int
 	if len(obj.Items.Data) > 0 {
@@ -1374,7 +1434,7 @@ func (s *billingService) applyStripeSubscriptionObject(ctx context.Context, tena
 		setPlan(sub, *resolvedPlan, qty)
 	}
 
-	if err := s.repo.UpsertSubscription(ctx, sub); err != nil {
+	if err := store(sub); err != nil {
 		return err
 	}
 	if started {

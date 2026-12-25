@@ -3,11 +3,12 @@ import { useNavigate } from 'react-router-dom';
 import { Alert, App, Button, Form, Input, Modal, Progress, Select } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { UsergroupAddOutlined } from '@ant-design/icons';
-import apiService, { ApiError, type Seat, type SeatInvitation, type SeatList } from '../services/api';
+import apiService, { ApiError, type Seat, type SeatInvitation, type SeatList, type SubscriptionSnapshot } from '../services/api';
 import { useAuth } from '../contexts/AuthContext';
 import { useLocale } from '../contexts/LocaleContext';
 import { useFormat, useT } from '../i18n/useT';
-import { BUSINESS_SEATS } from '../config/billingPlans';
+import { BUSINESS_SEATS, openSeatChange, seatsBlocked, withoutEndedBusiness, type SeenSubscription } from '../config/billingPlans';
+import { useErrorText } from '../i18n/errorText';
 import { trimEmail } from '../utils/email';
 import { daysLeft, seatNumber, seatState, waitParts } from '../utils/seats';
 import PageHeader from '../components/portal/PageHeader';
@@ -18,6 +19,7 @@ import RefreshButton from '../components/portal/RefreshButton';
 import RowActions from '../components/portal/RowActions';
 import StatusBadge from '../components/portal/StatusBadge';
 import TenantSelect from '../components/portal/TenantSelect';
+import SeatCount from '../components/SeatCount';
 
 interface Role {
   id: number;
@@ -70,6 +72,12 @@ const SeatManagement: React.FC = () => {
   // null: closed, 'new': another member, otherwise the seat that is handed over.
   const [inviting, setInviting] = useState<Seat | 'new' | null>(null);
   const [busy, setBusy] = useState(false);
+  // The plan while the dialog to change the number of seats is open.
+  const [plan, setPlan] = useState<SubscriptionSnapshot | null>(null);
+  const [newSeats, setNewSeats] = useState<number | null>();
+  const [countStep, setCountStep] = useState<'open' | 'stripe' | null>(null);
+  const [countError, setCountError] = useState<string | null>(null);
+  const billingErrorText = useErrorText();
   const [form] = Form.useForm<InviteForm>();
   // State is one render late: a second click must not send twice.
   const busyRef = useRef(false);
@@ -160,6 +168,64 @@ const SeatManagement: React.FC = () => {
       setBusy(false);
       loadRef.current();
     }
+  };
+
+  // Back from the Stripe page: the browser may restore this page as it was before the payment.
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      setCountStep(null);
+      setPlan(null);
+      load();
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => window.removeEventListener('pageshow', onPageShow);
+  }, [load]);
+
+  const readPlan = async () => withoutEndedBusiness(await apiService.getBillingSubscription());
+
+  const openSeatCount = async () => {
+    setCountStep('open');
+    setCountError(null);
+    setNewSeats(undefined);
+    try {
+      const latest = await readPlan();
+      const blocked = seatsBlocked(latest);
+      if (!blocked) setPlan(latest);
+      else if (blocked === 'billing.error.subscriptionEnded') message.info(t('seats.adjust.unavailable'));
+      // The billing page says how to pay or to resume the renewal, and sells a new plan when Business is over.
+      else navigate('/billing');
+    } catch (error) {
+      message.error(billingErrorText(error, 'billing.loadFailed'));
+    } finally {
+      setCountStep(null);
+    }
+  };
+
+  const changeSeatCount = async (seats: number, seen: SeenSubscription) => {
+    setCountStep('stripe');
+    setCountError(null);
+    const reread = async () => {
+      load();
+      const latest = await readPlan();
+      setPlan(latest);
+      return latest;
+    };
+    const result = await openSeatChange(seen, () => apiService.createBillingSeatChange(seats, seen, `${window.location.origin}/seats`), reread);
+    if ('url' in result) {
+      window.location.assign(result.url);
+      return;
+    }
+    if (result.startOver) setNewSeats(undefined);
+    if (result.ended) {
+      setCountStep(null);
+      setPlan(null);
+      message.info(t(result.text!));
+      navigate('/billing');
+      return;
+    }
+    setCountError(result.text ? t(result.text) : billingErrorText(result.cause, 'billing.actionFailed'));
+    setCountStep(null);
   };
 
   // Without the roles an invitation would go out with "no role" instead of the default one.
@@ -400,7 +466,11 @@ const SeatManagement: React.FC = () => {
               {extra > 0 ? t('seats.used.extra', { included: BUSINESS_SEATS, extra }) : t('seats.used.help')}
             </span>
           </div>
-          {canChangeSeatCount && <Button onClick={() => navigate('/billing')}>{t('seats.adjust')}</Button>}
+          {canChangeSeatCount && (
+            <Button type={list.seatsUsed >= list.seatLimit ? 'primary' : 'default'} onClick={openSeatCount} loading={countStep === 'open'}>
+              {t('seats.adjust')}
+            </Button>
+          )}
         </section>
       )}
       {list && list.seatsUsed > list.seatLimit && (
@@ -423,6 +493,30 @@ const SeatManagement: React.FC = () => {
           )}
         />
       )}
+
+      <Modal
+        title={t('billing.seats.title')}
+        open={plan !== null}
+        onCancel={() => setPlan(null)}
+        footer={null}
+        closable={!countStep}
+        maskClosable={!countStep}
+        keyboard={!countStep}
+        destroyOnClose
+      >
+        {countError && <Alert type="error" showIcon style={{ marginBottom: 16 }} message={countError} />}
+        {plan && (
+          <SeatCount
+            subscription={plan}
+            input={newSeats}
+            onInput={setNewSeats}
+            loading={countStep === 'stripe'}
+            disabled={countStep !== null}
+            refused={countError}
+            onConfirm={changeSeatCount}
+          />
+        )}
+      </Modal>
 
       <Modal
         title={handingOver ? t('seats.handover.title', { name: nameOf(handingOver) }) : t('seats.invite')}

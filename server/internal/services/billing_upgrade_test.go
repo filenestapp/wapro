@@ -456,7 +456,7 @@ func TestNoChangeOnTopOfAnUnpaidOne(t *testing.T) {
 			}
 			if test.stored == PlanCodeBusiness && test.price != "price_retired" {
 				steps["seats"] = func() error {
-					_, err := s.CreateSeatChangeSession(context.Background(), 7, 4, "")
+					_, err := s.CreateSeatChangeSession(context.Background(), 7, seatRequest(remote, 4))
 					return err
 				}
 			}

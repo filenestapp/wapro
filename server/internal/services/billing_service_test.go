@@ -18,6 +18,7 @@ import (
 )
 
 type fakeBillingRepo struct {
+	updateErr     error
 	priceErr      error
 	plans         map[string]*models.Plan
 	subsByTenant  map[uint]*models.Subscription
@@ -116,6 +117,16 @@ func (r *fakeBillingRepo) UpsertSubscription(ctx context.Context, sub *models.Su
 	}
 	r.subsByTenant[sub.TenantID] = &cp
 	return nil
+}
+
+func (r *fakeBillingRepo) UpdateUnchangedSubscription(ctx context.Context, sub *models.Subscription) (bool, error) {
+	if r.updateErr != nil {
+		return false, r.updateErr
+	}
+	if stored, ok := r.subsByTenant[sub.TenantID]; !ok || !stored.UpdatedAt.Equal(sub.UpdatedAt) {
+		return false, nil
+	}
+	return true, r.UpsertSubscription(ctx, sub)
 }
 
 func (r *fakeBillingRepo) UpdateTenantStripeCustomerID(ctx context.Context, tenantID uint, customerID string) error {
@@ -235,6 +246,7 @@ type fakeStripeClient struct {
 	expired  []string
 	onExpire func(id string) error
 	onList   func()
+	onRead   func()
 	// unpaid are the invoices of each subscription that can still be paid. onVoid runs before one
 	// is voided.
 	unpaid map[string][]StripeInvoice
@@ -298,6 +310,9 @@ func (f *fakeStripeClient) CreateBillingPortalSession(ctx context.Context, custo
 	return &StripePortalSessionResponse{ID: "bps_test_1", URL: f.portalURL}, nil
 }
 func (f *fakeStripeClient) GetSubscription(ctx context.Context, subscriptionID string) (*StripeSubscriptionObject, error) {
+	if f.onRead != nil {
+		f.onRead()
+	}
 	if sub, ok := f.remote[subscriptionID]; ok {
 		return sub, f.readErr
 	}

@@ -21,6 +21,9 @@ type BillingRepository interface {
 	FindSubscriptionByStripeCustomerID(ctx context.Context, customerID string) (*models.Subscription, error)
 	FindSubscriptionByStripeSubscriptionID(ctx context.Context, subID string) (*models.Subscription, error)
 	UpsertSubscription(ctx context.Context, sub *models.Subscription) error
+	// UpdateUnchangedSubscription stores a subscription only when nobody else has stored it since it was
+	// read. It tells whether it was stored.
+	UpdateUnchangedSubscription(ctx context.Context, sub *models.Subscription) (bool, error)
 	UpdateTenantStripeCustomerID(ctx context.Context, tenantID uint, customerID string) error
 
 	GetUsagePeriod(ctx context.Context, tenantID uint, periodKey string) (*models.UsagePeriod, error)
@@ -117,6 +120,16 @@ func (r *gormBillingRepository) UpsertSubscription(ctx context.Context, sub *mod
 	sub.ID = existing.ID
 	sub.CreatedAt = existing.CreatedAt
 	return r.db.WithContext(ctx).Save(sub).Error
+}
+
+func (r *gormBillingRepository) UpdateUnchangedSubscription(ctx context.Context, sub *models.Subscription) (bool, error) {
+	readAt := sub.UpdatedAt
+	updated := *sub
+	result := r.db.WithContext(ctx).Model(&models.Subscription{}).
+		Where("id = ? AND updated_at = ?", sub.ID, readAt).
+		Select("*").Omit("ID", "CreatedAt", clause.Associations).
+		Updates(&updated)
+	return result.RowsAffected > 0, result.Error
 }
 
 func (r *gormBillingRepository) UpdateTenantStripeCustomerID(ctx context.Context, tenantID uint, customerID string) error {
