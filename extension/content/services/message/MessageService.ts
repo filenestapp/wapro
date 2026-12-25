@@ -400,16 +400,19 @@ export class MessageService extends Singleton<MessageService> {
     return after ? { failure: after } : { reply };
   }
 
-  /** Writes a text into the empty box of the open chat. Returns why it did not. */
+  /** Writes a text into the empty box of the open chat. Returns why it did not. `written`: it can be there all the same. */
   private async fillComposer(
-    wa: WAProService, chatId: string, reply: string, editor: HTMLElement, current: () => boolean
+    wa: WAProService, chatId: string, reply: string, editor: HTMLElement, current: () => boolean,
+    progress: { written: boolean } = { written: false }
   ): Promise<DraftFailure | undefined> {
     const occupied = () => !!editor.textContent || !!editor.querySelector('img, [contenteditable="false"]');
     if (!isSameChatId(await wa.getActiveChatId(), chatId) || !current()) return 'aiDraftCancelled';
     if (occupied()) return 'aiDraftOccupied';
+    progress.written = true;
     const result = await wa.setInputText(reply, chatId);
     if (result === false || result === null || result === 'OFFLINE' || result?.status === 'OFFLINE' ||
         result?.success === false || result?.error || (result?.code != null && result.code !== 0)) {
+      progress.written = false;
       return 'aiDraftNotApplied';
     }
     // The bridge may resolve even when no text was applied. Verify the
@@ -456,16 +459,21 @@ export class MessageService extends Singleton<MessageService> {
     }
   }
 
-  /** Puts a text into the box of this chat if it is open and the box is empty. Returns why it did not. */
-  public async fillReply(wa: WAProService, chatId: string, text: string): Promise<DraftFailure | undefined> {
+  /**
+   * Puts a text into the box of this chat if it is open and the box is empty. Returns why it did not.
+   * `unclear`: it was put there, but was not found there afterwards. After `signal` it is not put there any more.
+   */
+  public async fillReply(wa: WAProService, chatId: string, text: string, signal: AbortSignal): Promise<DraftFailure | 'unclear' | undefined> {
     const stopped = watchPanel();
     const editor = findConversationComposeInput();
     if (!editor) return 'aiDraftNotApplied';
+    const progress = { written: false };
     try {
-      return await this.fillComposer(wa, chatId, text, editor,
-        () => !stopped() && editor === findConversationComposeInput());
+      const problem = await this.fillComposer(wa, chatId, text, editor,
+        () => !stopped() && !signal.aborted && editor === findConversationComposeInput(), progress);
+      return problem && progress.written ? 'unclear' : problem;
     } catch {
-      return 'aiDraftNotApplied';
+      return progress.written ? 'unclear' : 'aiDraftNotApplied';
     }
   }
 

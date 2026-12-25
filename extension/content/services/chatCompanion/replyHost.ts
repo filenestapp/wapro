@@ -17,7 +17,7 @@ export const createReplyHost = (wa: () => WAProService): Omit<ReplyHost, 'onChan
     return !!payload.data?.role?.trim() && !!payload.data?.workContent?.trim();
   },
   write: async (chatId, signal) => messages().suggestReply(wa(), chatId, signal),
-  fill: async (chatId, text) => messages().fillReply(wa(), chatId, text),
+  fill: async (chatId, text, signal) => messages().fillReply(wa(), chatId, text, signal),
   async send(chatId, text) {
     const { messageSendResult } = await wa().sendMessage(chatId, text);
     return messageSendResult === 'OK';

@@ -31,7 +31,7 @@ export class SuggestedReply {
   update(): void {
     const state = this.desk.get(this.chatId);
     const { step, text, newer, notice } = state;
-    const shown = [step, state.basis, state.filled].join(' ');
+    const shown = [step, state.basis, state.filled || state.maybeFilled].join(' ');
     // Nothing was there before the first card, so its "write" works at once.
     if (shown !== this.shown) this.since = !this.shown && step === 'idle' ? 0 : Date.now();
     if (shown !== this.shown) this.asking = false;
@@ -66,7 +66,7 @@ export class SuggestedReply {
     const now = document.activeElement;
     if (!hadFocus || (now !== this.element && this.element.contains(now))) return;
     // Never to "send" by itself: a key that is still held down would send it.
-    const same = before === step ? this.actions.querySelector<HTMLElement>(`[data-act="${focused}"]:not([data-act="send"])`) : null;
+    const same = before === step ? this.actions.querySelector<HTMLElement>(`[data-act="${focused}"]:not([data-act="send"]):not(:disabled)`) : null;
     (same || (step === 'ready' ? this.box : null) || this.element).focus();
   }
 
@@ -99,11 +99,12 @@ export class SuggestedReply {
     return box;
   }
 
-  private buttons({ step, text, newer, filled, filling, notice }: ReplyState): HTMLElement[] {
+  private buttons({ step, text, newer, filled, maybeFilled, filling, notice }: ReplyState): HTMLElement[] {
     const calm = () => Date.now() - this.since >= CALM_MS;
     const act = (name: string, kind: 'primary' | 'secondary' | 'link', label: string, onClick: () => void) => {
       const node = button(`wa-pro-companion-${kind}`, t(label), onClick);
       node.dataset.act = name;
+      node.disabled = !!filling;
       return node;
     };
     const write = (kind: 'primary' | 'link', label: string) => {
@@ -145,9 +146,9 @@ export class SuggestedReply {
         });
         const empty = !text.trim();
         const fillIn = fill();
-        send.disabled = empty || filling;
-        fillIn.disabled = empty;
-        return [...missing(), ...(filled ? [] : [send]), fillIn, write('link', 'companionReplyAgain')];
+        send.disabled = empty || !!filling;
+        fillIn.disabled = empty || !!filling;
+        return [...missing(), ...(filled || maybeFilled ? [] : [send]), fillIn, write('link', 'companionReplyAgain')];
       }
       default: return [write('primary', 'companionReplyWrite')];
     }

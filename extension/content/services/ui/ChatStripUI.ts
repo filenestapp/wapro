@@ -5,64 +5,18 @@ import { toast } from '../../utils/toastUtils';
 import { createWAProMark, ensureWAProUI } from '../../utils/waProUI';
 import { CustomData } from '../../../src/types/whatsapp';
 import { t } from '../i18nService';
+import { contractText, getContractStatus, isContractUrgent } from './contractStatus';
 import { MainUI } from './MainUI';
 import { ChatCompanionUI } from '../chatCompanion/ChatCompanionUI';
 
 const STRIP_ID = 'wa-pro-chat-strip';
 const KEEP_ALIVE_MS = 1500;
 const MAX_VISIBLE_TAGS = 3;
-const URGENT_CONTRACT_DAYS = 7;
-const NEAR_CONTRACT_DAYS = 30;
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-export type ContractStatus =
-  | { kind: 'none' }
-  | { kind: 'overdue'; days: number }
-  | { kind: 'today' }
-  | { kind: 'soon'; days: number }
-  | { kind: 'later'; date: string };
-
-function startOfDay(date: Date): number {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
-}
-
-function formatDate(date: Date): string {
-  const mm = String(date.getMonth() + 1).padStart(2, '0');
-  const dd = String(date.getDate()).padStart(2, '0');
-  return `${date.getFullYear()}-${mm}-${dd}`;
-}
-
-/** How far away a contract end date is, in whole calendar days. */
-export function getContractStatus(ced: unknown, now: Date = new Date()): ContractStatus {
-  if (!ced) return { kind: 'none' };
-  const end = new Date(ced as any);
-  if (Number.isNaN(end.getTime())) return { kind: 'none' };
-  const days = Math.round((startOfDay(end) - startOfDay(now)) / DAY_MS);
-  if (days < 0) return { kind: 'overdue', days: -days };
-  if (days === 0) return { kind: 'today' };
-  if (days <= NEAR_CONTRACT_DAYS) return { kind: 'soon', days };
-  return { kind: 'later', date: formatDate(end) };
-}
-
-export function isContractUrgent(status: ContractStatus): boolean {
-  return status.kind === 'overdue' || status.kind === 'today'
-    || (status.kind === 'soon' && status.days <= URGENT_CONTRACT_DAYS);
-}
-
-function contractText(status: ContractStatus): string {
-  switch (status.kind) {
-    case 'overdue': return t('contractOverdue').replace('{0}', String(status.days));
-    case 'today': return t('contractDueToday');
-    case 'soon': return t('contractDueIn').replace('{0}', String(status.days));
-    case 'later': return t('contractDueOn').replace('{0}', status.date);
-    default: return '';
-  }
-}
 
 /**
- * The WA Pro strip under WhatsApp's chat header. It shows what WA Pro knows
- * about this customer (tags, contract, plugin data) and the auto-reply switch,
- * and leaves WhatsApp's own header untouched.
+ * The WA Pro strip under WhatsApp's chat header, with the auto-reply switch. While the
+ * companion is collapsed it is its short form: tags, next reminder, contract and plugin
+ * data. It leaves WhatsApp's own header untouched.
  */
 export class ChatStripUI extends Singleton<ChatStripUI> {
   private chatId = '';
@@ -162,7 +116,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
 
     left.appendChild(createWAProMark());
 
-    // The open companion shows the tags itself.
+    // The open companion shows the customer itself.
     const companion = ChatCompanionUI.getInstance();
     if (!companion.isOpen()) {
       const tags = (companion.getTags(this.chatId) || this.customData?.customTags || []).filter((tag) => !!tag && !!String(tag).trim());
@@ -200,7 +154,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
     }
 
     const status = getContractStatus(this.customData?.ced);
-    if (status.kind !== 'none') {
+    if (status.kind !== 'none' && !companion.isOpen()) {
       const sep = document.createElement('span');
       sep.className = 'wa-pro-sep';
       sep.textContent = '·';
@@ -215,6 +169,7 @@ export class ChatStripUI extends Singleton<ChatStripUI> {
 
     const plugins = previousPlugins || document.createElement('div');
     plugins.className = 'wa-plugins-container';
+    plugins.hidden = companion.isOpen();
     left.appendChild(plugins);
 
     const right = document.createElement('div');

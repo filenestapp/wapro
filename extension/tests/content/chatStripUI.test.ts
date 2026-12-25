@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { getContractStatus, isContractUrgent } from '../../content/services/ui/ChatStripUI'
+import { getContractStatus, isContractUrgent } from '../../content/services/ui/contractStatus'
 
 const now = new Date(2026, 11, 15, 10, 0, 0)
 
