@@ -3,10 +3,10 @@
   "commit": "e870296ad9d3184e2070aed8b30d66ed5f53fca2",
   "version": "4.8.6",
   "sha256": {
-    "bundle": "af6fd2a5c1072934a97c60c1b680027845d247a2531c3ec9d553af49efc663d4",
+    "bundle": "0275154f38fce8debc617a425153e56819ceacd4ee9288a2266fc40f6e5fef41",
     "notices": "e9babf5620b059b7b8bb97c5d556b21d22154bc905ac3d84a8b68d5fe1520bfd",
     "packages": "e2c6fad0e080ecf4b9a731eb7506356054f3d8010b8fd8b86d1dba3d2566d894",
-    "changes": "67a7fcf12dd91d822bda791e17365d28525bd2f1008d107148223ac9af797738",
+    "changes": "aadcc6b0cc58ac282eed896a698f2d4e2ee0a5db0cdec03db8d6b8a271d4836e",
     "license": "dd8188e155a1b5600c909ec40eb22e2b706b8a77111fd2ca56673b22d07e7eae"
   }
 }

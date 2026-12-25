@@ -1,3 +1,20 @@
+diff --git a/src/config/defaultConfig.ts b/src/config/defaultConfig.ts
+index 4773270a1a576195e2efe21140208723ff5dc4bb..ccaaba7893fedb7bd3834645e9d54f2a6ee0ee14 100644
+--- a/src/config/defaultConfig.ts
++++ b/src/config/defaultConfig.ts
+@@ -19,10 +19,10 @@ import { Config } from './Config';
+ export const defaultConfig: Config = {
+   deviceName: false,
+   liveLocationLimit: 10,
+-  disableGoogleAnalytics: false,
++  disableGoogleAnalytics: true,
+   googleAnalyticsId: null,
+   googleAnalyticsUserProperty: {},
+-  linkPreviewApiServers: null,
++  linkPreviewApiServers: [],
+   poweredBy: 'WA-JS',
+   sendStatusToDevice: false,
+   syncAllStatus: true,
 diff --git a/src/conn/events/registerAuthCodeChangeEvent.ts b/src/conn/events/registerAuthCodeChangeEvent.ts
 index 645509da4bf8eb70b23046a874019b4cc2541ac0..8a29b0724716cb65acda3ce5f24a0db26743a179 100644
 --- a/src/conn/events/registerAuthCodeChangeEvent.ts
@@ -391,6 +408,23 @@ index e17ee4d88ea9f7d79c28cbde313e467f371719b3..94cbe97a82abff486fd437727a1b291d
  
      if (typeof entry?.factory === 'function') {
        // Not run yet: read its code instead of running it.
+diff --git a/src/util/linkPreview.ts b/src/util/linkPreview.ts
+index 1bd565e5f55e379aeb513f6a89b743530890a6ab..10376a383109c7d79f4d28d11ea9aa577ddf4c95 100644
+--- a/src/util/linkPreview.ts
++++ b/src/util/linkPreview.ts
+@@ -30,11 +30,7 @@ const debug = Debug('WA-JS:link-preview');
+  *
+  * An article about how this server work: https://www.secjuice.com/hiding-javascript-in-png-csp-bypass/
+  */
+-const defaultApiServers = [
+-  'https://cobrancas.uppermesh.com.br:8000',
+-  'https://wajsapi.titanchat.com.br',
+-  'https://wppc-linkpreview.cloudtrix.com.br',
+-];
++const defaultApiServers: string[] = [];
+ 
+ const apiServers = config.linkPreviewApiServers || defaultApiServers;
+ 
 diff --git a/src/whatsapp/cartActions.ts b/src/whatsapp/cartActions.ts
 index 0e880ba84feb13f7f7b7ed19c6cf6d31cc61137c..edc68935a55a88c4f2ea3fe68de14885303e540c 100644
 --- a/src/whatsapp/cartActions.ts

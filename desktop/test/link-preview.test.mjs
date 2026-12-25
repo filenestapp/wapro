@@ -12,7 +12,7 @@ const link = { url: 'https://example.com/article' };
 // Exercise the vendored Webpack module with stubbed WhatsApp exports and no network.
 const factoryTable = bundle.match(/var __webpack_modules__=(\{.+?\})(?:;const |,)__webpack_module_cache__/s)?.[1];
 assert.ok(factoryTable, 'expected the WA-JS Webpack factory table');
-const factories = runInNewContext(`(${factoryTable})`);
+const factories = runInNewContext(`(${factoryTable})`, { TextDecoder });
 const previewFactory = Object.values(factories).find((factory) =>
   factory.toString().includes('.prepareLinkPreview=async function')
 );
@@ -95,4 +95,29 @@ test('explicit WPP previews still fall back to remote data when no native previe
   assert.equal(message.title, 'Remote title');
   assert.equal(message.thumbnail, 'thumbnail-data');
   assert.equal(message.subtype, 'url');
+});
+
+test('a message is sent unchanged when WhatsApp has no preview, and no other server is asked', async () => {
+  const remoteFactory = Object.values(factories).find((factory) =>
+    /\.fetchRemoteLinkPreviewData=async function|fetchRemoteLinkPreviewData=\w+/.test(factory.toString()) &&
+    factory !== previewFactory
+  );
+  assert.ok(remoteFactory, 'expected the WA-JS remote preview factory');
+  let remoteRequests = 0;
+  const imported = {
+    config: { linkPreviewApiServers: null }, // Even without a configured list there is no default server.
+    fetchDataFromPNG: async () => { remoteRequests++; throw new Error('unexpected request'); },
+    downloadImage: async () => { remoteRequests++; throw new Error('unexpected request'); },
+  };
+  const stub = new Proxy(imported, {
+    get: (target, name) => (name in target ? target[name] : name === '__esModule' ? true : () => () => {}),
+  });
+  const remote = {};
+  remoteFactory({ exports: remote }, remote, () => stub);
+  assert.equal(await remote.fetchRemoteLinkPreviewData(link.url), null);
+
+  const { prepareLinkPreview } = loadLinkPreview({ fetchRemote: remote.fetchRemoteLinkPreviewData });
+  const original = { type: 'chat', body: `See ${link.url}` };
+  assert.deepEqual(await prepareLinkPreview({ ...original }, { linkPreview: true }), original);
+  assert.equal(remoteRequests, 0);
 });
