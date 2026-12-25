@@ -88,6 +88,21 @@ it('covers every ID of the same person', async () => {
   ]);
 });
 
+it.each([
+  ['no chat', [], '5@c.us'],
+  ['a chat', ['5@lid'], '5@lid'],
+  ['two chats', ['5@lid', '5@c.us'], '5@c.us'],
+])('keeps the same ID of a person in any order, with %s', async (_name, chats, kept) => {
+  (globalThis as any).WPP.chat.list = async () => chats.map(id => ({ id: wid(id) }));
+  const ids = ['5@c.us', '5@lid', '4@lid'];
+  for (const order of [ids, [...ids].reverse()]) {
+    contacts = order.map(id => contact(id, { formattedPhone: '+5' }));
+    const all = await service.getAllContacts();
+    expect(all.map((item: any) => item.id)).toEqual([kept]);
+    expect(all[0].duplicateIds.sort()).toEqual(ids.filter(id => id !== kept).sort());
+  }
+});
+
 const receive = async (type = 'chat', items: any[] = []) => {
   const posted = vi.spyOn(window, 'postMessage').mockImplementation(() => {});
   service.isWAReady = true;

@@ -5,7 +5,9 @@ import { withoutBlockedText } from '../../utils/blockedContact';
 import { DefaultCustomData} from '../../utils/functions';
 import { apiClient, APIError } from '../apiClient';
 import { dbUtils } from '../../utils/database';
+import { currentAccount } from '../currentAccount';
 import { isFilled, personFields } from '../../utils/database/hooks';
+import { isDeletedInCloud, noteInCloud } from '../sync/cloudDeletedContacts';
 import { waitingChanges, waitingFields } from '../sync/deletedHere';
 import { localDataProvider } from './localProvider';
 import { sameAccount, sendEach } from './ownRequests';
@@ -429,6 +431,7 @@ class RemoteContactProvider implements ContactDataProvider {
       return null;
     }
 
+    const account = currentAccount();
     try {
       const response = await cloud.request<RemoteContactResponse>(
         `/user/contacts/${encodeURIComponent(id)}`
@@ -436,6 +439,7 @@ class RemoteContactProvider implements ContactDataProvider {
       if (!response.data) {
         return null;
       }
+      noteInCloud(account, response.data.id, false);
       return deserializeContact(response.data);
     } catch (error) {
       if (error instanceof APIError && error.status === 404) {
@@ -459,6 +463,7 @@ class RemoteContactProvider implements ContactDataProvider {
     }, await isBlockedHere(contact.id, contact.contactInfo));
 
     const still = sameAccount();
+    const account = currentAccount();
     const before = own && await localDataProvider.contacts.get(contact.id);
     still();
     try {
@@ -471,6 +476,7 @@ class RemoteContactProvider implements ContactDataProvider {
       );
 
       const saved = response.data!;
+      noteInCloud(account, contact.id, false);
       if (contact.contactInfo.isManual) await this.addTyped(contact, saved);
       if (own && saved.version) {
         still();
@@ -480,7 +486,10 @@ class RemoteContactProvider implements ContactDataProvider {
     } catch (error) {
       // Deleted in the cloud, and a new message is no reason to add it again. An edit of the user or the next sync
       // decides what becomes of it.
-      if (error instanceof APIError && error.status === 404) return contact as DbContact;
+      if (error instanceof APIError && error.status === 404) {
+        noteInCloud(account, contact.id, true);
+        return contact as DbContact;
+      }
       throw error;
     }
   }
@@ -513,6 +522,7 @@ class RemoteContactProvider implements ContactDataProvider {
     contactInfo?: WAContact,
     { former, keepDeleted, own }: ContactUpdateOptions & { former?: { version: number; customTags: string[] }; own?: boolean } = {}
   ): Promise<void> {
+    if (personFields(payload).length === 0 && isDeletedInCloud(id)) return;
     const body = withoutBlockedText({
       ...(payload ? { customData: payload } : {}),
       ...(contactInfo ? { contactInfo } : {}),
@@ -521,6 +531,7 @@ class RemoteContactProvider implements ContactDataProvider {
       ...(keepDeleted ? { keepDeleted } : {}),
     }, contactInfo || payload?.lastMessage ? await isBlockedHere(id, contactInfo) : undefined);
     const still = sameAccount();
+    const account = currentAccount();
     const sent = await localDataProvider.contacts.get(id);
     still();
     const { data: saved } = await cloud.request<RemoteContactResponse, typeof body>(
@@ -529,7 +540,12 @@ class RemoteContactProvider implements ContactDataProvider {
         method: 'PATCH',
         body,
       }
-    );
+    ).catch(error => {
+      // This also is the answer for one that the cloud has never had. The next sync sends such a contact as a whole.
+      if (error instanceof APIError && error.status === 404) noteInCloud(account, id, true);
+      throw error;
+    });
+    noteInCloud(account, id, false);
     if (!saved?.version || personFields(payload).length === 0) return;
     still();
     if (own) {
@@ -564,6 +580,7 @@ class RemoteContactProvider implements ContactDataProvider {
     options.onProgress?.({ current: 0, total, phase: 'preparing' });
 
     const still = sameAccount();
+    const account = currentAccount();
     const prepared: SyncContactPayload[] = [];
     // A change that waits is sent by itself. The whole contact would replace what others changed in the cloud.
     const waits = await waitingChanges('contact');
@@ -604,6 +621,7 @@ class RemoteContactProvider implements ContactDataProvider {
       );
 
       const synced = response.data?.synced ?? [];
+      for (const { id, deleted } of [...synced, ...(response.data?.conflicts ?? [])]) noteInCloud(account, id, !!deleted);
       syncedCount += synced.length;
       updatedCount = syncedCount;
 

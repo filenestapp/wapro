@@ -8,7 +8,7 @@ const same = (a: any, b: any) => JSON.stringify(a) === JSON.stringify(b) || (isE
 const people = (fields: any) => Object.entries(fields ?? {}).filter(([field]) => !AUTOMATIC_CONTACT_FIELDS.has(field));
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value));
 
-/** The contacts of one user with the rules of cloud_contact_service.go. */
+/** The contacts of one user with the rules of cloud_contact_service.go and cloud_contact_repository.go. */
 export class ContactCloud {
   contacts = new Map<string, Contact>();
   requests: Array<{ method: string; path: string; body: any }> = [];
@@ -21,19 +21,23 @@ export class ContactCloud {
   edit(id: string, customData: any) { this.save(this.contacts.get(id)!, { customData }); }
   remove(id: string) { this.save(this.contacts.get(id)!, {}, true); }
 
+  /** For an ID without a contact of its own the cloud takes the one that lists it as a duplicate, except to change or delete it. */
+  private find = (id: string) => this.contacts.get(id)
+    ?? [...this.contacts.values()].find(({ deleted, contactInfo }) => !deleted && contactInfo.duplicateIds?.includes(id));
+
   request = async (path: string, { method = 'GET', body: sent }: any = {}) => {
     const body = sent && copy(sent);
     this.requests.push({ method, path, body });
     if (path.startsWith('/user/sync/contacts')) return { code: 0, data: method === 'GET' ? { contacts: this.all(new URLSearchParams(path.split('?')[1]).get('since') ?? '') } : this.push(body.contacts) };
     const id = method === 'POST' ? body.id : decodeURIComponent(path.split('/').at(-1)!);
-    const saved = this.contacts.get(id);
+    const saved = method === 'PATCH' || method === 'DELETE' ? this.contacts.get(id) : this.find(id);
     if (!saved && method === 'POST') this.add(id, body.customData, { contactInfo: body.contactInfo });
     else if (!saved) throw notFound();
     else if (method === 'PATCH') return { code: 0, data: this.patch(saved, body) };
     else if (saved.deleted && !(method === 'POST' && body.contactInfo.isManual)) throw notFound();
-    else if (method === 'DELETE') this.remove(id);
+    else if (method === 'DELETE') this.remove(saved.id);
     else if (method === 'POST' && saved.deleted) this.restore(saved, body);
-    return { code: 0, data: copy(this.contacts.get(id)) };
+    return { code: 0, data: copy(this.find(id)!) };
   };
 
   private all = (since: string) => copy([...this.contacts.values()].filter(({ updatedAt }) => updatedAt >= since).map(answer));

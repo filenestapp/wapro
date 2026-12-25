@@ -439,3 +439,68 @@ func TestContactUnchangedUpdateMySQL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// WhatsApp can report one person with two IDs, and each contact then lists the other ID.
+func TestContactSyncOfTwoIDsMySQL(t *testing.T) {
+	db := contactTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	check(db.AutoMigrate(&models.CloudContact{}, &models.CloudContactMapping{}))
+	check(db.Exec("CREATE TABLE users(id BIGINT PRIMARY KEY, tenant_id BIGINT)").Error)
+	check(db.Exec("INSERT INTO users VALUES (1,1)").Error)
+	ctx := t.Context()
+	user := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1}
+	service := services.NewCloudContactService(repositories.NewCloudContactRepository(db))
+	const phone, hidden = "1@c.us", "2@lid"
+	item := func(id, other, notes string, version uint) services.CloudContactUpsert {
+		return services.CloudContactUpsert{ID: id, Version: version, IsActive: true,
+			ContactInfo: map[string]any{"duplicateIds": []string{other}}, CustomData: map[string]any{"notes": notes}}
+	}
+	push := func(items ...services.CloudContactUpsert) services.CloudContactSyncResult {
+		t.Helper()
+		result, err := service.PushByUser(ctx, user, items)
+		check(err)
+		return result
+	}
+	expect := func(id, wantID, notes string) {
+		t.Helper()
+		c, err := service.GetContactByUser(ctx, user, id)
+		check(err)
+		var custom map[string]any
+		check(json.Unmarshal(c.CustomData, &custom))
+		if c.ContactExternalID != wantID || custom["notes"] != notes {
+			t.Fatalf("%s: got %s with %v", id, c.ContactExternalID, custom["notes"])
+		}
+	}
+
+	// The second one has a higher version, but it is no edit of the first one.
+	if result := push(item(phone, hidden, "Phone", 1)); len(result.Synced) != 1 {
+		t.Fatalf("first: %+v", result)
+	}
+	expect(hidden, phone, "Phone")
+	push(services.CloudContactUpsert{ID: hidden, Version: 9, Deleted: true})
+	expect(phone, phone, "Phone")
+	if _, _, err := service.UpdateContactByUser(ctx, user, hidden, services.UpdateContactInput{CustomData: map[string]any{"notes": "Hidden"}}); !errors.Is(err, services.ErrCloudContactNotFound) {
+		t.Fatalf("edit of the other ID: %v", err)
+	}
+	if err := service.DeleteContactByUser(ctx, user, hidden); !errors.Is(err, services.ErrCloudContactNotFound) {
+		t.Fatalf("deletion of the other ID: %v", err)
+	}
+	expect(phone, phone, "Phone")
+	if result := push(item(hidden, phone, "Hidden", 3)); len(result.Synced) != 1 || result.Synced[0].ID != hidden {
+		t.Fatalf("second: %+v", result)
+	}
+	expect(phone, phone, "Phone")
+	expect(hidden, hidden, "Hidden")
+
+	// A deleted contact stays deleted, although the other one lists its ID.
+	check(service.DeleteContactByUser(ctx, user, phone))
+	if result := push(item(phone, hidden, "Old", 7)); len(result.Conflicts) != 1 || result.Conflicts[0].ID != phone || !result.Conflicts[0].Deleted {
+		t.Fatalf("deleted: %+v", result)
+	}
+	expect(hidden, hidden, "Hidden")
+}

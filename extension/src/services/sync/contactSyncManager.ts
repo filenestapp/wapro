@@ -4,13 +4,14 @@ import type { DbContact } from '../../types/whatsapp';
 import { DefaultCustomData } from '../../utils/functions';
 import { withoutBlockedText } from '../../utils/blockedContact';
 import { apiClient } from '../apiClient';
-import { watchAccount } from '../currentAccount';
+import { currentAccount, watchAccount } from '../currentAccount';
 import { rememberAccount } from '../lastAccount';
 import { syncQueue } from '../dataProviders/syncQueue';
 import { AUTOMATIC_CONTACT_FIELDS, isMessagePosition } from '../../utils/database/hooks';
 import { refreshBlockedContacts } from './blockedContacts';
 import { getModuleByKey, SyncModule } from '../syncTimeManager';
 import type { ModuleSyncResult } from '../appStartupManager';
+import { noteInCloud } from './cloudDeletedContacts';
 import { changeWaits, waitingChanges, watchDeletions, type DeletedHere } from './deletedHere';
 
 const LEFT_OUT_KEY = 'cloudContactsLeftOut';
@@ -194,6 +195,7 @@ class ContactSyncManager {
     }));
 
     const deletedHere = watchDeletions('contact');
+    const account = currentAccount();
     const response = await apiClient.request<SyncPushResponse, SyncPushRequest>(
       '/user/sync/contacts',
       {
@@ -205,9 +207,10 @@ class ContactSyncManager {
     );
 
     const synced = response.data?.synced ?? [];
+    const conflicts = response.data?.conflicts ?? [];
+    for (const { id, deleted } of [...synced, ...conflicts]) noteInCloud(account, id, !!deleted);
     await Promise.all(synced.map(item => this.applyRemoteContact(item, deletedHere)));
 
-    const conflicts = response.data?.conflicts ?? [];
     if (conflicts.length > 0) {
       debugLogger.warn('Contact sync conflicts detected:', conflicts.length);
       await Promise.all(conflicts.map(item => this.applyRemoteContact(item, deletedHere)));
@@ -218,12 +221,14 @@ class ContactSyncManager {
     try {
       const sinceParam = lastSync ? `?since=${encodeURIComponent(lastSync.toISOString())}` : '';
       const deletedHere = watchDeletions('contact');
+      const account = currentAccount();
       const response = await apiClient.request<{ contacts: SyncResponseItem[] }>(
         `/user/sync/contacts${sinceParam}`,
         { suppressErrorToast: true }
       );
 
       const items = response.data?.contacts ?? [];
+      for (const { id, deleted } of items) noteInCloud(account, id, !!deleted);
       if (items.length === 0) {
         return;
       }
