@@ -91,6 +91,7 @@ type StripeSubscriptionObject struct {
 	CurrentPeriodEnd   int64             `json:"current_period_end"`
 	TrialEnd           *int64            `json:"trial_end"`
 	CancelAtPeriodEnd  bool              `json:"cancel_at_period_end"`
+	CancelAt           int64             `json:"cancel_at"`
 	Created            int64             `json:"created"`
 	EndedAt            int64             `json:"ended_at"`
 	Metadata           map[string]string `json:"metadata"`
@@ -157,6 +158,33 @@ func (s *StripeSubscriptionObject) givenUp() bool {
 func (s *StripeSubscriptionObject) firstPaymentRunning() bool {
 	return s.Status == "incomplete" && s.LatestInvoice != nil && s.LatestInvoice.Status == "open" &&
 		s.LatestInvoice.PaymentIntent.Status == "processing"
+}
+
+// setToEnd tells that the subscription ends at some time unless the customer resumes it. Stripe can
+// set only the date, without CancelAtPeriodEnd and also in a later period.
+func (s *StripeSubscriptionObject) setToEnd() bool {
+	return s.CancelAtPeriodEnd || s.CancelAt > 0
+}
+
+// endsWithPeriod tells that the subscription does not renew after the current period. With a later end
+// it still renews before that.
+func (s *StripeSubscriptionObject) endsWithPeriod() bool {
+	_, end := s.period()
+	return s.CancelAtPeriodEnd || s.CancelAt > 0 && s.CancelAt <= end
+}
+
+// period returns the start and the end of the current billing period, or 0.
+func (s *StripeSubscriptionObject) period() (start, end int64) {
+	start, end = s.CurrentPeriodStart, s.CurrentPeriodEnd
+	if len(s.Items.Data) > 0 {
+		if start == 0 {
+			start = s.Items.Data[0].CurrentPeriodStart
+		}
+		if end == 0 {
+			end = s.Items.Data[0].CurrentPeriodEnd
+		}
+	}
+	return start, end
 }
 
 // renewing tells that Stripe has started a new period and not charged it yet. The invoice stays a

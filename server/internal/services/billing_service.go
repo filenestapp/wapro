@@ -27,7 +27,7 @@ var (
 	ErrInvalidSeatCount    = fmt.Errorf("choose a new total of at least 3 and at most %d seats", MaxBusinessSeats)
 	ErrSeatChangeScheduled = errors.New("a change of this subscription is already scheduled")
 	ErrSubscriptionChanged = errors.New("the subscription is not the one that the customer saw")
-	ErrRenewalCanceled     = errors.New("the subscription is set to end and does not renew")
+	ErrRenewalCanceled     = errors.New("the subscription is set to end")
 	ErrStripeUnreadable    = errors.New("the subscription could not be read from stripe")
 	ErrPlanUnchanged       = errors.New("the workspace already has this plan, interval and number of seats")
 	ErrYearlyPlanOnly      = errors.New("a yearly Pro plan can only change to a yearly Business plan")
@@ -972,7 +972,7 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 		return "", ErrSubscriptionChanged
 	}
 	// Stripe resumes the renewal when the customer confirms a change, and says so only in small print.
-	if remote.CancelAtPeriodEnd {
+	if remote.setToEnd() {
 		return "", ErrRenewalCanceled
 	}
 	if req.Seats == currentSeats {
@@ -998,16 +998,13 @@ func (s *billingService) CreateSeatChangeSession(ctx context.Context, tenantID u
 
 // matches tells whether Stripe still has the subscription that the customer saw.
 func (c *SeenSubscription) matches(remote *StripeSubscriptionObject, item *StripeSubscriptionItem, seats int) bool {
-	if c == nil || c.CancelAtPeriodEnd == nil || c.Seats != seats || *c.CancelAtPeriodEnd != remote.CancelAtPeriodEnd {
+	if c == nil || c.CancelAtPeriodEnd == nil || c.Seats != seats || *c.CancelAtPeriodEnd != remote.endsWithPeriod() {
 		return false
 	}
 	if interval := item.Price.Recurring.Interval; interval != "" && c.Interval != interval {
 		return false
 	}
-	periodEnd := remote.CurrentPeriodEnd
-	if periodEnd == 0 {
-		periodEnd = item.CurrentPeriodEnd
-	}
+	_, periodEnd := remote.period()
 	return c.PeriodEnd == nil || c.PeriodEnd.Unix() == periodEnd
 }
 
@@ -1384,21 +1381,13 @@ func (s *billingService) storeStripeSubscription(ctx context.Context, sub *model
 		status = "unpaid"
 	}
 	sub.Status = status
-	sub.CancelAtPeriodEnd = obj.CancelAtPeriodEnd
+	sub.CancelAtPeriodEnd = obj.endsWithPeriod()
 	sub.HasOpenInvoice = status != "canceled" && obj.LatestInvoice != nil && obj.LatestInvoice.Status == "open"
 	if !paid {
 		return store(sub)
 	}
 
-	periodStart, periodEnd := obj.CurrentPeriodStart, obj.CurrentPeriodEnd
-	if len(obj.Items.Data) > 0 {
-		if periodStart == 0 {
-			periodStart = obj.Items.Data[0].CurrentPeriodStart
-		}
-		if periodEnd == 0 {
-			periodEnd = obj.Items.Data[0].CurrentPeriodEnd
-		}
-	}
+	periodStart, periodEnd := obj.period()
 	if periodStart > 0 {
 		t := time.Unix(periodStart, 0).UTC()
 		sub.CurrentPeriodStart = &t

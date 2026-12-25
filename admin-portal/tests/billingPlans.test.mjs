@@ -133,6 +133,9 @@ test('a refused change says what is new and lets the customer choose again', asy
     assert.deepEqual(await refuse(code, { cancelAtPeriodEnd: true }), { text: 'billing.error.renewalCanceled', startOver: true, ended: true }, code);
   }
 
+  // It ends with a later period, so the plan still says when it renews next.
+  assert.deepEqual(await refuse('RENEWAL_CANCELED', {}), { text: 'billing.error.renewalCanceled', startOver: false, ended: false });
+
   // The plan ended while the page was open. That is no payment problem.
   const ended = { planCode: 'business', effectivePlanCode: 'free', status: 'canceled', hasStripeSubscription: false };
   for (const code of ['SUBSCRIPTION_CHANGED', 'SUBSCRIPTION_PAYMENT_DUE', 'UPGRADE_REQUIRED']) {

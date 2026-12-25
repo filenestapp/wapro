@@ -955,7 +955,7 @@
   "billing.error.renewing": "续费正在处理，通常需要一小时左右，请稍后再试。",
   "billing.error.planEnded": "你的 Business 套餐已结束，请在“套餐与账单”里重新选择套餐。",
   "billing.error.subscriptionEnded": "你的订阅已经结束，这个套餐不能再调整座席数。",
-  "billing.error.renewalCanceled": "你的套餐到期后不再续费。请先在“付款方式与发票”里恢复续费，再调整座席数。",
+  "billing.error.renewalCanceled": "你的套餐已设为到期结束。请先在“付款方式与发票”里恢复续费，再调整座席数。",
   "billing.error.stillChanging": "上次的改动还在处理，请稍后再试。",
   "billing.seats.reduce": "减少 {count} 个座席",
   "billing.seats.help": "下一步在 Stripe 页面核对准确金额并确认。新买的座席付款后立即可用，减少的座席从下个账期开始生效。每个加购座席每月为整个工作空间增加 {credits} AI 点数，并增加 {storage} 云存储。",

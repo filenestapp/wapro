@@ -233,7 +233,7 @@ func (h *AdminBillingHandler) ChangeSeats(c *gin.Context) {
 				"message": "Your plan has changed. Check the new number of seats and the price, then try again."})
 		case errors.Is(err, services.ErrRenewalCanceled):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "RENEWAL_CANCELED",
-				"message": "Your plan is set to end and does not renew. Resume the renewal in the billing portal before you change the seats."})
+				"message": "Your plan is set to end. Resume the renewal in the billing portal before you change the seats."})
 		case errors.Is(err, services.ErrPaymentDue):
 			c.AbortWithStatusJSON(http.StatusConflict, gin.H{"code": "SUBSCRIPTION_PAYMENT_DUE",
 				"message": "Your last payment is not complete. If it is still being processed, try again later. If not, pay it in the billing portal first."})

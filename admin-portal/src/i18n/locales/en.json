@@ -955,7 +955,7 @@
   "billing.error.renewing": "Your renewal is being processed. This usually takes about an hour. Try again later.",
   "billing.error.planEnded": "Your Business plan has ended. Choose a plan under “Plan and billing”.",
   "billing.error.subscriptionEnded": "Your subscription has ended, so the number of seats of this plan can no longer change.",
-  "billing.error.renewalCanceled": "Your plan is set to end and does not renew. To change the seats, resume the renewal under “Payment and invoices” first.",
+  "billing.error.renewalCanceled": "Your plan is set to end. To change the seats, resume the renewal under “Payment and invoices” first.",
   "billing.error.stillChanging": "Your last change is still being processed. Try again later.",
   "billing.seats.reduce": "Reduce by {count, plural, one {# seat} other {# seats}}",
   "billing.seats.help": "Check the exact amount and confirm on the Stripe page in the next step. New seats are available as soon as they are paid, fewer seats apply from the next billing period. Each extra seat adds {credits} AI credits per month and {storage} of storage for the whole workspace.",
