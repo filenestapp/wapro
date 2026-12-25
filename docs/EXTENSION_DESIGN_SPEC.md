@@ -56,4 +56,4 @@ When testing the extension inside Electron Desktop (`./node_modules/.bin/electro
 1. **Always ask user permission** before quitting their running `WA Pro Dev.app`, and restore it + delete temporary screenshots afterward.
 2. **Read-only inspection**: Never send real WhatsApp messages, never save/overwrite user records, and never flip persistent user switches during verification.
 3. **Avoid opening customer chats**; toggle dark mode only via DOM `dark` class rather than persisting settings.
-4. Note: `npm run build:desktop:dev` modifies `extension/version.json`; revert unintended version bumps before committing feature PRs.
+4. Note: builds write only to `extension/dist`. A changed tracked file after a build is a defect.

@@ -368,7 +368,12 @@ an important update dialog. When the download is ready, the app presents a
 restart-first warning; choosing the reminder option displays the warning again
 after ten minutes.
 
-The desktop app version is synchronized with the bundled extension version.
+The desktop app and the bundled extension have the same version. Builds never
+change it. Before a release, set the next version in a pull request with
+`npm --prefix ../extension run release:version -- patch` (or `minor`, `major`,
+or an exact version), and build the release from the merged commit. The updater
+offers a release only when its version is newer than the installed one, so
+publishing stops when the version is not newer than the published one.
 The update feed is served by the backend, while installers and block maps are
 stored in Cloudflare R2. Configure the production feed, authenticated publishing
 API, and an API key with `desktop_updates:prepare` and
@@ -383,14 +388,13 @@ npm run dist:update
 
 This command:
 
-1. Increments the extension patch version.
-2. Builds the production extension.
-3. Synchronizes the desktop version.
-4. Builds the DMG and ZIP.
-5. Generates the electron-updater metadata.
-6. Requests temporary upload URLs from the backend.
-7. Uploads installers and block maps directly to R2 with MD5 validation.
-8. Publishes the immutable release manifest and latest update metadata.
+1. Builds the production extension.
+2. Verifies that the desktop version matches it.
+3. Builds the DMG and ZIP.
+4. Generates the electron-updater metadata.
+5. Requests temporary upload URLs from the backend.
+6. Uploads installers and block maps directly to R2 with MD5 validation.
+7. Publishes the immutable release manifest and latest update metadata.
 
 `WA_PRO_UPDATE_CHANNEL` can be set to `stable` or `beta`; it defaults to
 `stable`. `WA_PRO_RELEASE_NOTES` is optional. Use `npm run dist:update:build`
@@ -409,8 +413,8 @@ cd desktop
 # Build and publish a new macOS version, including R2 artifacts and update metadata.
 npm run release -- --platform=mac --publish --notes="Bug fixes and stability improvements"
 
-# Publish Windows under the same version after the macOS job incremented it.
-npm run release -- --platform=windows --no-increment --publish
+# Publish Windows under the same version, from the same commit.
+npm run release -- --platform=windows --publish
 
 # Build a development installer without publishing an update.
 npm run release -- --channel=development --platform=mac
@@ -424,9 +428,8 @@ API key there. The unified command loads that file automatically; explicitly
 exported environment variables still take precedence for CI. Use
 `--env-file=PATH` to select a different local file. Use
 `npm run release -- --help` for all options.
-For a coordinated multi-platform production release, run the first native
-platform job without `--no-increment`, then run each remaining native platform
-job with `--no-increment` so every installer and update feed has the same
+For a coordinated multi-platform production release, run every native platform
+job from the same commit so every installer and update feed has the same
 version. On a macOS release machine, the same flow is available as one command:
 
 ```bash
@@ -434,7 +437,7 @@ npm run release:all -- --notes="Bug fixes"
 ```
 
 It builds and publishes a notarized macOS release first, then builds and
-publishes the matching Windows version without incrementing it.
+publishes the matching Windows version.
 
 For local QA of a macOS production artifact where Apple credentials are not
 available, use:
@@ -443,8 +446,7 @@ available, use:
 npm run release:mac:unsigned
 ```
 
-This command skips macOS signing and notarization, does not increment the
-version, and cannot upload artifacts to R2. The generated files are suitable
+This command skips macOS signing and notarization and cannot upload artifacts to R2. The generated files are suitable
 only for local testing because Gatekeeper will not treat them as a trusted
 distribution.
 
@@ -456,9 +458,8 @@ npm run dist:update:win
 ```
 
 Run the macOS command on macOS and the Windows command on Windows for signed
-production releases. Both commands increment from the same source version when
-run as separate jobs in the build matrix, producing the same app version for
-both platforms.
+production releases. Run both commands from the same commit, so that both
+platforms get the same app version.
 
 Windows update builds require `WIN_CSC_LINK` by default. If an existing
 unsigned distribution must be repaired before a certificate is available, an

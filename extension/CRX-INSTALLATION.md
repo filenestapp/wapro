@@ -164,7 +164,7 @@ To maintain the same extension ID for updates:
    ```
 
 2. **Version bumps**
-   - Update version in `manifest.json`
+   - Set the next version in a pull request: `npm run release:version -- patch`
    - Rebuild: `npm run package:crx`
    - Same key = same extension ID
 

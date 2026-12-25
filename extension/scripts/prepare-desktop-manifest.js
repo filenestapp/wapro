@@ -1,4 +1,4 @@
-import { copyFile, readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { applyEndpointHosts } from './apply-endpoint-hosts.mjs';
@@ -41,11 +41,6 @@ await writeFile(
   outputPath,
   `${JSON.stringify(applyEndpointHosts(desktopManifest, endpoints), null, 2)}\n`,
   'utf8'
-);
-
-await copyFile(
-  path.join(extensionDirectory, 'version.json'),
-  path.join(extensionDirectory, 'dist/version.json')
 );
 
 console.info(

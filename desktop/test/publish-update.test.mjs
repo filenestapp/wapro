@@ -22,6 +22,8 @@ test('release publisher uploads artifacts and finalizes the release', async () =
   const blockmapName = `${zipName}.blockmap`;
   const uploads = new Map();
   let publishedRelease = null;
+  let publishedVersion = '0.0.1';
+  const feedRequests = [];
 
   await Promise.all([
     writeFile(path.join(releaseDirectory, zipName), 'zip-content'),
@@ -62,6 +64,12 @@ test('release publisher uploads artifacts and finalizes the release', async () =
       );
       response.writeHead(200);
       response.end();
+      return;
+    }
+
+    if (request.method === 'GET') {
+      feedRequests.push(requestURL.pathname);
+      response.end(`version: ${publishedVersion}\n`);
       return;
     }
 
@@ -114,13 +122,15 @@ test('release publisher uploads artifacts and finalizes the release', async () =
       server.listen(0, '127.0.0.1', resolve);
     });
     const address = server.address();
-    const result = await runPublisher({
+    const environment = {
+      WA_PRO_UPDATE_URL: `http://127.0.0.1:${address.port}/stable/`,
       WA_PRO_UPDATE_API_URL:
         `http://127.0.0.1:${address.port}/admin/desktop-updates`,
       WA_PRO_UPDATE_API_KEY: 'test-api-key',
       WA_PRO_UPDATE_RELEASE_DIR: releaseDirectory,
       WA_PRO_UPDATE_PLATFORM: 'mac',
-    });
+    };
+    const result = await runPublisher(environment);
 
     assert.equal(result.code, 0, result.stderr);
     assert.ok(result.stdout.includes(`Published WA Pro ${version}`));
@@ -138,6 +148,15 @@ test('release publisher uploads artifacts and finalizes the release', async () =
       ).includeInMetadata,
       false
     );
+
+    assert.deepEqual(feedRequests, ['/stable/latest-mac.yml']);
+
+    uploads.clear();
+    publishedVersion = version;
+    const repeated = await runPublisher(environment);
+    assert.notEqual(repeated.code, 0);
+    assert.match(repeated.stderr, /is not newer than the published/);
+    assert.equal(uploads.size, 0);
   } finally {
     await new Promise((resolve) => server.close(resolve));
     await rm(releaseDirectory, { recursive: true, force: true });

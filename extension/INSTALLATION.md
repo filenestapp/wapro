@@ -255,7 +255,7 @@ Note: Windows SmartScreen may warn users about the installer. This is expected f
 
 When releasing a new version:
 
-1. Update version in `manifest.json` and `package.json`
+1. Set the next version in a pull request: `npm run release:version -- patch`
 2. Build new version: `npm run build:prod`
 3. Create new package: `npm run package:standalone`
 4. Distribute new `wa-plus-extension-standalone.zip`

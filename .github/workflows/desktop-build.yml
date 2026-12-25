@@ -86,7 +86,7 @@ jobs:
         if: ${{ inputs.publish_updates }}
         run: |
           node scripts/validate-update-release.mjs --platform="${{ matrix.target }}"
-          npm run release:prepare
+          npm run prepare:prod
           node scripts/build-app.mjs production update "${{ matrix.target }}" all
 
       - name: Validate Windows installer installation

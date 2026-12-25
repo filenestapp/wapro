@@ -55,6 +55,18 @@ WA_JS_SOURCE_DIR=/absolute/path/to/wa-js npm run build
 The build then compiles that checkout and uses its bundle in `dist` only. If the
 directory is missing or invalid, the build uses the checked-in bundle.
 
+### Version
+
+The version is in both manifests and in the desktop package files. Builds never
+change it. Set the next version in a pull request before a release:
+
+```bash
+npm run release:version -- patch
+```
+
+Each build writes its version, build time and environment to `dist/version.json`,
+which the settings page shows.
+
 ## Usage
 
 1. **Install the Extension**: Load the extension in Chrome as described above
