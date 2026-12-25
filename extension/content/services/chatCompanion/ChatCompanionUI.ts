@@ -653,7 +653,7 @@ export class ChatCompanionUI extends Singleton<ChatCompanionUI> {
       await this.save({ contactId, followUp });
       // The chat can have changed meanwhile, and come back with a new form.
       if (session !== this.session || followUp.completed !== undefined) return;
-      settleDraft(this.followUpDrafts, contactId, followUp.id);
+      settleDraft(this.followUpDrafts, contactId, followUp);
       if (contactId === this.chatId) this.followUps?.checkForm();
     } catch (error) {
       if (this.view !== 'refused' && session === this.session) toast.error(t('companionFollowUpFailed'));

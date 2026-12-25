@@ -297,7 +297,7 @@ export class ChatCompanionService {
   private async write({ contactId, addTags, removeTag, notes, ifNotes, followUp, session }: CompanionChange & { session: string }): Promise<void> {
     if (!contactId) throw new Error('Missing contact');
     if (followUp) {
-      const check = () => this.check(session, 'todolist', followUp.isNew ? 'todolist:create' : 'todolist:update');
+      const check = (isNew = followUp.isNew) => this.check(session, 'todolist', isNew ? 'todolist:create' : 'todolist:update');
       check();
       await this.saveFollowUp(contactId, followUp, check);
       void this.updateBadge(true);
@@ -348,7 +348,7 @@ export class ChatCompanionService {
     }
   }
 
-  private async saveFollowUp(contactId: string, { id, isNew, title, due, completed }: FollowUpChange, check: () => void): Promise<void> {
+  private async saveFollowUp(contactId: string, { id, isNew, title, due, completed }: FollowUpChange, check: (isNew?: boolean) => void): Promise<void> {
     const read = () => getCurrentDatabase().todos.get(id);
     const before = await read();
     check();
@@ -365,6 +365,7 @@ export class ChatCompanionService {
       }
       // Saved again, because the answer came late.
       if (before.contactIds?.includes(contactId) && before.title === text && before.dueDate && +new Date(before.dueDate) === due) return;
+      check(false);
     }
 
     if (!before?.contactIds?.includes(contactId)) throw new Error('Reminder not found');

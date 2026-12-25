@@ -552,8 +552,15 @@ describe('chat companion in the panel', () => {
       await Promise.all([1, 2].map(id => companion.save({ contactId: ANA, followUp }, id)))
       await companion.save({ contactId: ANA, followUp: { ...followUp, title: 'Ask again' } }, 3)
       expect(await todos()).toMatchObject([{ id: 'new', title: 'Ask again' }])
-      await companion.save({ contactId: BEN, followUp }, 4)
-      expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      for (const title of ['Ask', 'Ask again']) {
+        await companion.save({ contactId: BEN, followUp: { ...followUp, title } }, 4)
+        expect(last('COMPANION_SAVED')![1].success).toBe(false)
+      }
+      mayFollowUp['todolist:update'] = false
+      await companion.save({ contactId: ANA, followUp: { ...followUp, title: 'Ask again' } }, 5)
+      expect(last('COMPANION_SAVED')![1].success).toBe(true)
+      await companion.save({ contactId: ANA, followUp }, 6)
+      expect(last('COMPANION_SAVED')![1].code).toBe('NO_PERMISSION')
       expect(await todos()).toMatchObject([{ title: 'Ask again', contactIds: [ANA] }])
     })
 
