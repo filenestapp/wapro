@@ -88,63 +88,39 @@
       "body": "Translation and AI drafts are next to the message box, and quick replies appear when you type /. A draft only goes out when you press send.",
       "points": "Translate incoming and outgoing messages|AI drafts a reply from the conversation|Quick replies: type / and search by title",
       "tools": "Quick replies|Translate|AI reply",
-      "savedTitle": "Quick replies",
-      "saved1": "We're open 9am to 8pm, Monday to Saturday.",
-      "saved2": "Orders placed before 3pm ship the same day.",
-      "saved3": "You can pay by bank transfer or cash on delivery.",
       "planNote": "Translation and AI use AI credits and need an account: 1 credit for a translation, 3 for a reply draft. Free includes 50 credits a month.",
-      "saved1Title": "Opening hours",
-      "saved2Title": "Shipping",
-      "saved3Title": "Payment",
-      "demoLabel": "Try it"
+      "demoLabel": "Try it",
+      "shots": "The list of quick replies above the message box after typing /|A Spanish message in the chat with its English translation below|A suggested reply with the buttons Send and Put in the message box"
     },
     "contacts": {
       "nav": "Customers",
       "title": "Know who you're talking to",
       "body": "WA Pro adds your WhatsApp contacts each time it starts. Add your own tags next to WhatsApp labels, and import or export lists as CSV.",
-      "points": "Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Sync contacts again without a restart",
-      "import": "Import CSV",
-      "export": "Export",
-      "columns": "Name|Tag|Last chat",
-      "tags": "Wholesale|New lead|Paid|Follow up",
-      "lastChat": "10:42|Yesterday|Mon|Sun"
+      "points": "Tags and notes beside the open chat|Custom tags next to WhatsApp labels|CSV import, export and bulk edits|Filter by tag, label, source or birthday|Follow-up reminders beside the chat",
+      "shot": "The customer beside the chat: tags, a note, a follow-up reminder, email and language"
     },
     "campaigns": {
       "nav": "Campaigns",
       "title": "Message many customers, one name at a time",
       "body": "Write a template once and WA Pro fills in each customer's details. Attach images or files, schedule the send, and pause it whenever you need to.",
       "points": "Placeholders and random variations|Text, images, files, lists and events|Schedule, pause and resume|Send history",
-      "templateLabel": "Template",
-      "template": "Hi {name}, your order {order} is ready for pickup.",
-      "campaignName": "Weekend restock",
-      "status": "Sending",
-      "progress": "64 of 120 sent",
-      "pause": "Pause",
-      "planNote": "Free: up to 20 recipients per send with an account, 10 without, and 3 sends a day. Pro and Business have no such limit. A scheduled send goes out only while WA Pro is open. Send only to people who agreed to hear from you."
+      "planNote": "Free: up to 20 recipients per send with an account, 10 without, and 3 sends a day. Pro and Business have no such limit. A scheduled send goes out only while WA Pro is open. Send only to people who agreed to hear from you.",
+      "shot": "The last step of a bulk send: recipients, the message with each name, the time and the speed"
     },
     "automation": {
       "nav": "Automation",
       "title": "Let routine answers and tasks run themselves",
       "body": "Answer routine questions from your knowledge base, and let Flows run several steps in a row. On Business, plugins and webhooks connect chats to your other tools.",
       "points": "Automatic replies from your knowledge base|Flows and Auto-forward|Plugins and webhooks with stored credentials",
-      "when": "When",
-      "whenText": "A customer asks about price",
-      "then": "Then",
-      "thenText": "Reply from the knowledge base",
-      "and": "And",
-      "andText": "Tag as New lead and notify sales",
-      "planNote": "Automatic AI replies can also be tried on Free: 3 credits each, from the 50 credits a month. When they are used up, the replies stop. Pro and Business include more credits."
+      "planNote": "Automatic AI replies can also be tried on Free, without the knowledge base: 3 credits each, from the 50 credits a month. When they are used up, the replies stop. Pro and Business include more credits.",
+      "shot": "The Automation page: AI auto-reply is on, with a rule for evenings and one for missed calls"
     },
     "reports": {
       "nav": "Reports",
       "title": "See what happened this week",
       "body": "A dashboard shows messages, campaign results and call logs. AI analysis reads conversations and sums up the mood and the topics customers raise.",
       "points": "Message and campaign statistics|Call logs next to your chats|AI summaries of mood and topics",
-      "stats": "Messages|Replies|Calls",
-      "mood": "Customer mood",
-      "moodLabels": "Positive|Neutral|Negative",
-      "topics": "Topics this week",
-      "topicList": "Delivery time|Price|Sizes|Returns"
+      "shot": "The Reports page: messages received and sent, average reply time and a chart of the last 7 days"
     },
     "more": {
       "title": "More tools",
@@ -343,7 +319,7 @@
         "businessCredits": "10,000 / mo, {credits, number} more per extra seat",
         "businessStorage": "10 GB, {storage} more per extra seat",
         "freeBulk": "20 recipients (10 without an account), 3 sends a day",
-        "freeAutoReply": "To try, within the 50 credits"
+        "freeAutoReply": "To try, without knowledge base, within the 50 credits"
       },
       "rows": {
         "price": "Price (USD)",
@@ -425,50 +401,12 @@
       "pricing": "Compare plans"
     },
     "scene": {
-      "label": "Example: WhatsApp Web with WA Pro in the left rail and side panel",
-      "search": "Search chats",
-      "chats": {
-        "maya": {
-          "preview": "Is the blue tote still in stock?",
-          "time": "10:42"
-        },
-        "ravi": {
-          "preview": "Thanks, payment sent",
-          "time": "10:15"
-        },
-        "ana": {
-          "preview": "Can I change the size?",
-          "time": "09:58"
-        },
-        "lumi": {
-          "preview": "Order #2041 is ready",
-          "time": "Yesterday"
-        },
-        "budi": {
-          "preview": "Do you deliver on Sunday?",
-          "time": "Yesterday"
-        }
-      },
-      "status": "online",
-      "composer": "Type a message",
+      "label": "WA Pro beside a chat in WhatsApp Web: a suggested reply, tags, a note and a follow-up reminder for the customer",
+      "caption": "Recorded in WA Pro with made-up customers.",
+      "play": "Play the video",
+      "pause": "Pause the video",
       "translate": "Translate",
-      "aiReply": "AI reply",
-      "suggestion": "Suggested reply",
-      "send": "Send",
-      "sent": "Sent",
-      "customer": "Customer",
-      "tag1": "Hot lead",
-      "tag2": "Cebu",
-      "tag3": "Tote bags",
-      "note": "Asked about the blue tote. Follow up on Friday if there is no order.",
-      "followUp": "Follow-up",
-      "followUpTime": "Friday, 10:00",
-      "incoming": "Hi! Is the blue tote still in stock? Can it ship to Cebu this week?",
-      "reply": "Yes, 2 left in blue! Cebu delivery takes 2 to 3 days. Shall I reserve one for you?",
-      "today": "Today",
-      "catalog": "New tote colors just arrived!",
-      "product": "Woven tote",
-      "price": "₱1,450"
+      "aiReply": "AI reply"
     },
     "features": {
       "title": "Reply, follow up and send from one place",
@@ -505,8 +443,7 @@
       "followUp": {
         "title": "See who is still waiting",
         "body": "The Today page lists the chats that need a reply and how long they have waited. Turn a message into a to-do on Pro.",
-        "listTitle": "Waiting for your reply",
-        "waiting": "25 min|2 h|1 d"
+        "shot": "The Today page of WA Pro with five chats that wait for a reply and how long they have waited"
       }
     },
     "plans": {
@@ -517,7 +454,7 @@
     "faq": {
       "title": "Good to know before you install",
       "q1": "Where is my data stored?",
-      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. Data such as contacts, templates, to-dos, call logs and files is then also stored on our servers, so your other devices can use it. Chat messages are stored on our servers too. In a Business workspace, the administrators can see the chats, contacts, call logs, to-dos and campaigns that members have synced.",
+      "a1": "On the Free plan, contacts, templates and settings stay on your computer. On Pro and Business you can turn on cloud sync yourself. While it is on, data such as contacts, templates, to-dos, call logs and files is also stored on our servers, so your other devices can use it. Chat messages are then stored on our servers too. In a Business workspace, the administrators can see data that members have synced, such as chats, contacts, call logs, to-dos and campaigns.",
       "q2": "What does the AI see?",
       "a2": "When an AI function runs, such as translation, a reply draft, an automatic AI reply or chat analysis, the messages it needs are sent to our server and from there to an AI provider. AI functions need an account.",
       "q3": "Can WhatsApp restrict my account?",

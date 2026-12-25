@@ -88,63 +88,39 @@
       "body": "La traducción y los borradores con IA están junto al cuadro de mensaje, y las respuestas rápidas aparecen al escribir /. Un borrador solo sale cuando pulsas enviar.",
       "points": "Traduce mensajes recibidos y enviados|La IA redacta una respuesta a partir de la conversación|Respuestas rápidas: escribe / y busca por título",
       "tools": "Respuestas rápidas|Traducir|Respuesta IA",
-      "savedTitle": "Respuestas rápidas",
-      "saved1": "Abrimos de lunes a sábado, de 9 a 20 h.",
-      "saved2": "Los pedidos hechos antes de las 15 h salen el mismo día.",
-      "saved3": "Puedes pagar por transferencia o contra entrega.",
       "planNote": "La traducción y la IA usan créditos de IA y requieren una cuenta: 1 crédito por traducción, 3 por borrador de respuesta. Gratis incluye 50 créditos al mes.",
-      "saved1Title": "Horario",
-      "saved2Title": "Envíos",
-      "saved3Title": "Pago",
-      "demoLabel": "Pruébalo"
+      "demoLabel": "Pruébalo",
+      "shots": "La lista de respuestas rápidas sobre el cuadro de mensaje al escribir /|Un mensaje en español en el chat con su traducción al inglés debajo|Una respuesta sugerida con los botones para enviarla o ponerla en el cuadro de mensaje"
     },
     "contacts": {
       "nav": "Clientes",
       "title": "Sabe con quién estás hablando",
       "body": "WA Pro añade tus contactos de WhatsApp cada vez que se inicia. Agrega tus propias etiquetas junto a las de WhatsApp e importa o exporta listas en CSV.",
-      "points": "Etiquetas propias junto a las de WhatsApp|Importación, exportación y edición masiva en CSV|Filtra por etiqueta, origen o cumpleaños|Sincroniza de nuevo sin reiniciar",
-      "import": "Importar CSV",
-      "export": "Exportar",
-      "columns": "Nombre|Etiqueta|Último chat",
-      "tags": "Mayorista|Nuevo lead|Pagado|Seguimiento",
-      "lastChat": "10:42|Ayer|Lun|Dom"
+      "points": "Etiquetas y notas junto al chat abierto|Etiquetas propias junto a las de WhatsApp|Importación, exportación y edición masiva en CSV|Filtra por etiqueta, origen o cumpleaños|Recordatorios de seguimiento junto al chat",
+      "shot": "El cliente junto al chat: etiquetas, una nota, un recordatorio, correo e idioma"
     },
     "campaigns": {
       "nav": "Campañas",
       "title": "Escribe a muchos clientes, a cada uno por su nombre",
       "body": "Escribe una plantilla una vez y WA Pro completa los datos de cada cliente. Adjunta imágenes o archivos, programa el envío y páusalo cuando quieras.",
       "points": "Variables y variaciones aleatorias|Texto, imágenes, archivos, listas y eventos|Programa, pausa y reanuda|Historial de envíos",
-      "templateLabel": "Plantilla",
-      "template": "Hola {name}, tu pedido {order} ya está listo para recoger.",
-      "campaignName": "Reposición de fin de semana",
-      "status": "Enviando",
-      "progress": "64 de 120 enviados",
-      "pause": "Pausar",
-      "planNote": "Gratis: hasta 20 destinatarios por envío con cuenta, 10 sin cuenta, y 3 envíos al día. Pro y Business no tienen ese límite. Un envío programado solo sale mientras WA Pro está abierto. Escribe solo a quienes aceptaron recibir mensajes."
+      "planNote": "Gratis: hasta 20 destinatarios por envío con cuenta, 10 sin cuenta, y 3 envíos al día. Pro y Business no tienen ese límite. Un envío programado solo sale mientras WA Pro está abierto. Escribe solo a quienes aceptaron recibir mensajes.",
+      "shot": "El último paso de un envío masivo: destinatarios, mensaje con el nombre, hora y velocidad"
     },
     "automation": {
       "nav": "Automatización",
       "title": "Que las respuestas y tareas de rutina se hagan solas",
       "body": "Responde preguntas frecuentes desde tu base de conocimiento y deja que Flujos ejecute varios pasos seguidos. En Business, los plugins y webhooks conectan los chats con tus otras herramientas.",
       "points": "Respuestas automáticas desde tu base de conocimiento|Flujos y reenvío automático|Plugins y webhooks con credenciales guardadas",
-      "when": "Cuando",
-      "whenText": "Un cliente pregunta el precio",
-      "then": "Entonces",
-      "thenText": "Responde con la base de conocimiento",
-      "and": "Y",
-      "andText": "Etiqueta como Nuevo lead y avisa a ventas",
-      "planNote": "Las respuestas automáticas con IA también se pueden probar en Gratis: 3 créditos cada una, de los 50 al mes. Cuando se acaban, las respuestas se detienen. Pro y Business incluyen más créditos."
+      "planNote": "Las respuestas automáticas con IA también se pueden probar en Gratis, sin la base de conocimiento: 3 créditos cada una, de los 50 al mes. Cuando se acaban, las respuestas se detienen. Pro y Business incluyen más créditos.",
+      "shot": "La página de automatización: respuesta automática con IA activada, una regla para la noche y otra para llamadas perdidas"
     },
     "reports": {
       "nav": "Informes",
       "title": "Mira qué pasó esta semana",
       "body": "Un panel muestra mensajes, resultados de campañas y registro de llamadas. El análisis con IA lee las conversaciones y resume el ánimo y los temas que plantean los clientes.",
       "points": "Estadísticas de mensajes y campañas|Registro de llamadas junto a tus chats|Resúmenes con IA del ánimo y los temas",
-      "stats": "Mensajes|Respuestas|Llamadas",
-      "mood": "Ánimo de los clientes",
-      "moodLabels": "Positivo|Neutral|Negativo",
-      "topics": "Temas de la semana",
-      "topicList": "Plazo de entrega|Precio|Tallas|Devoluciones"
+      "shot": "La página de informes: mensajes recibidos y enviados, tiempo medio de respuesta y un gráfico de los últimos 7 días"
     },
     "more": {
       "title": "Más herramientas",
@@ -254,7 +230,7 @@
         "businessCredits": "10.000/mes, {credits, number} más por cuenta extra",
         "businessStorage": "10 GB, {storage} más por cuenta extra",
         "freeBulk": "20 destinatarios (10 sin cuenta), 3 envíos al día",
-        "freeAutoReply": "Para probar, con los 50 créditos"
+        "freeAutoReply": "Para probar, sin base de conocimiento, con los 50 créditos"
       },
       "rows": {
         "price": "Precio (USD)",
@@ -425,50 +401,12 @@
       "pricing": "Comparar planes"
     },
     "scene": {
-      "label": "Ejemplo: WhatsApp Web con WA Pro en la barra izquierda y el panel lateral",
-      "search": "Buscar chats",
-      "chats": {
-        "maya": {
-          "preview": "¿Todavía tienen el bolso azul?",
-          "time": "10:42"
-        },
-        "ravi": {
-          "preview": "Gracias, ya pagué",
-          "time": "10:15"
-        },
-        "ana": {
-          "preview": "¿Puedo cambiar la talla?",
-          "time": "09:58"
-        },
-        "lumi": {
-          "preview": "El pedido #2041 está listo",
-          "time": "Ayer"
-        },
-        "budi": {
-          "preview": "¿Entregan los domingos?",
-          "time": "Ayer"
-        }
-      },
-      "status": "en línea",
-      "composer": "Escribe un mensaje",
+      "label": "WA Pro junto a un chat en WhatsApp Web: respuesta sugerida, etiquetas, una nota y un recordatorio para el cliente",
+      "caption": "Grabado en WA Pro en inglés, con clientes inventados.",
+      "play": "Reproducir el video",
+      "pause": "Pausar el video",
       "translate": "Traducir",
-      "aiReply": "Respuesta IA",
-      "suggestion": "Respuesta sugerida",
-      "send": "Enviar",
-      "sent": "Enviado",
-      "customer": "Cliente",
-      "tag1": "Muy interesada",
-      "tag2": "Monterrey",
-      "tag3": "Bolsos",
-      "note": "Preguntó por el bolso azul. Dar seguimiento el viernes si no hay pedido.",
-      "followUp": "Seguimiento",
-      "followUpTime": "Viernes, 10:00",
-      "incoming": "¡Hola! ¿Todavía tienen el bolso azul? ¿Puede llegar a Monterrey esta semana?",
-      "reply": "¡Sí, quedan 2 en azul! El envío a Monterrey tarda de 2 a 3 días. ¿Te aparto uno?",
-      "today": "Hoy",
-      "catalog": "¡Llegaron colores nuevos del bolso!",
-      "product": "Bolso tejido",
-      "price": "$890 MXN"
+      "aiReply": "Respuesta IA"
     },
     "features": {
       "title": "Responde, da seguimiento y envía desde un solo lugar",
@@ -505,8 +443,7 @@
       "followUp": {
         "title": "Ve quién sigue esperando",
         "body": "La página Hoy muestra los chats que necesitan respuesta y cuánto llevan esperando. En Pro, convierte un mensaje en una tarea.",
-        "listTitle": "Esperan tu respuesta",
-        "waiting": "25 min|2 h|1 d"
+        "shot": "La página Hoy de WA Pro con cinco chats que esperan respuesta y cuánto llevan esperando"
       }
     },
     "plans": {
@@ -517,7 +454,7 @@
     "faq": {
       "title": "Lo que conviene saber antes de instalar",
       "q1": "¿Dónde se guardan mis datos?",
-      "a1": "En el plan Gratis, los contactos, plantillas y ajustes se quedan en tu computadora. En Pro y Business puedes activar tú la sincronización en la nube. Entonces datos como contactos, plantillas, tareas, llamadas y archivos también se guardan en nuestros servidores, para usarlos en otros dispositivos. Los mensajes de chat también se guardan en nuestros servidores. En un espacio de trabajo Business, los administradores pueden ver los chats, contactos, llamadas, tareas y campañas que los miembros sincronizaron.",
+      "a1": "En el plan Gratis, los contactos, plantillas y ajustes se quedan en tu computadora. En Pro y Business puedes activar tú la sincronización en la nube. Con ella activada, datos como contactos, plantillas, tareas, llamadas y archivos también se guardan en nuestros servidores, para usarlos en otros dispositivos. Los mensajes de chat también se guardan entonces en nuestros servidores. En un espacio de trabajo Business, los administradores pueden ver los datos que los miembros sincronizaron, como chats, contactos, llamadas, tareas y campañas.",
       "q2": "¿Qué ve la IA?",
       "a2": "Cuando se usa una función de IA, como la traducción, un borrador, una respuesta automática con IA o el análisis de chats, los mensajes necesarios se envían a nuestro servidor y de ahí a un proveedor de IA. Estas funciones requieren una cuenta.",
       "q3": "¿WhatsApp puede restringir mi cuenta?",

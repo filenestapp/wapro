@@ -1,9 +1,9 @@
 import type {Metadata} from 'next';
 import {routing} from '@/i18n/routing';
 import {localePath} from '@/lib/locale-path';
+import {mediaUrl} from '@/lib/media';
 
 export const SITE_ORIGIN = 'https://wapro.ai';
-export const SITE_OG_IMAGE = '/demo/wa-pro-whatsapp-demo-poster.png';
 export const CHROME_WEB_STORE_URL =
   'https://chromewebstore.google.com/detail/wa-pro-whatsapp-productiv/loeknhodgogopdodpkdpbghhpohaeicn';
 export const SITE_LOCALES = ['en', 'zh', 'es', 'pt'] as const;
@@ -23,6 +23,16 @@ export function localizedPageAlternates(path = ''): Record<string, string> {
   };
 }
 
+/** The picture that is shown with a shared link. */
+export function shareImage(locale: string) {
+  return {
+    url: mediaUrl(locale, 'preview.jpg'),
+    width: 1200,
+    height: 630,
+    alt: 'WA Pro beside a chat in WhatsApp Web',
+  };
+}
+
 type PageMetadataInput = {
   locale: string;
   path: string;
@@ -39,7 +49,6 @@ export function createPageMetadata({
   localized = false,
 }: PageMetadataInput): Metadata {
   const pageUrl = localizedPageUrl(locale, path);
-  const imageAlt = 'WA Pro productivity tools shown inside WhatsApp Web';
 
   return {
     title,
@@ -58,18 +67,13 @@ export function createPageMetadata({
       url: pageUrl,
       siteName: 'Wapro.ai',
       locale,
-      images: [{
-        url: SITE_OG_IMAGE,
-        width: 1600,
-        height: 900,
-        alt: imageAlt,
-      }],
+      images: [shareImage(locale)],
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      images: [SITE_OG_IMAGE],
+      images: [shareImage(locale).url],
     },
   };
 }

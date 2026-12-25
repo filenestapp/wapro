@@ -131,16 +131,8 @@
     transform: scaleX(0);
   }
 
-  [data-play='wait'] .play-grow-y {
-    transform: scaleY(0);
-  }
-
   .play-grow-x {
     transform-origin: left;
-  }
-
-  .play-grow-y {
-    transform-origin: top;
   }
 
   [data-play='run'] .play-land,
@@ -156,41 +148,13 @@
     animation: play-grow-x 900ms cubic-bezier(0.3, 0.8, 0.3, 1) both;
   }
 
-  [data-play='run'] .play-grow-y {
-    animation: play-grow-y 900ms cubic-bezier(0.3, 0.8, 0.3, 1) both;
-  }
-
-  [data-play='run'] :is(.play-land, .play-pop, .play-grow-x, .play-grow-y) {
+  [data-play='run'] :is(.play-land, .play-pop, .play-grow-x) {
     animation-delay: calc(var(--step, 0) * 180ms);
   }
 
   /* A value that changes after a click. */
   .swap-in {
     animation: swap-in 220ms ease-out both;
-  }
-
-  /* Hero scene: the page's one orchestrated moment. The scene is complete
-     on first paint; after a beat the suggested reply is sent, so the reply
-     bubble lands in the chat, the button confirms it, and the customer gets a
-     tag and a reminder. */
-  .scene-sent-bubble {
-    animation: scene-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.15) 1600ms both;
-  }
-
-  .scene-send-label {
-    animation: scene-out 200ms ease 1450ms both;
-  }
-
-  .scene-sent-label {
-    animation: scene-in 240ms ease 1600ms both;
-  }
-
-  .scene-tag {
-    animation: play-pop 320ms cubic-bezier(0.2, 0.9, 0.3, 1.4) 2300ms both;
-  }
-
-  .scene-reminder {
-    animation: scene-land 420ms cubic-bezier(0.2, 0.9, 0.3, 1.15) 2800ms both;
   }
 }
 
@@ -229,31 +193,10 @@
   }
 }
 
-@keyframes play-grow-y {
-  from {
-    transform: scaleY(0);
-  }
-}
-
 @keyframes swap-in {
   from {
     opacity: 0;
     transform: translateY(8px);
-  }
-}
-
-@keyframes scene-out {
-  to {
-    opacity: 0;
-  }
-}
-
-@keyframes scene-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
   }
 }
 
@@ -268,7 +211,7 @@
     opacity: 1;
   }
 
-  [data-play='wait'] :is(.play-grow-x, .play-grow-y) {
+  [data-play='wait'] .play-grow-x {
     transform: none;
   }
 }

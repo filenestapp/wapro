@@ -88,63 +88,39 @@
       "body": "A tradução e os rascunhos com IA ficam ao lado da caixa de mensagem, e as respostas rápidas aparecem ao digitar /. Um rascunho só sai quando você aperta enviar.",
       "points": "Traduza mensagens recebidas e enviadas|A IA rascunha uma resposta a partir da conversa|Respostas rápidas: digite / e busque pelo título",
       "tools": "Respostas rápidas|Traduzir|Resposta IA",
-      "savedTitle": "Respostas rápidas",
-      "saved1": "Abrimos de segunda a sábado, das 9h às 20h.",
-      "saved2": "Pedidos feitos até as 15h saem no mesmo dia.",
-      "saved3": "Aceitamos Pix ou pagamento na entrega.",
       "planNote": "A tradução e a IA usam créditos de IA e exigem uma conta: 1 crédito por tradução, 3 por rascunho de resposta. O Grátis inclui 50 créditos por mês.",
-      "saved1Title": "Horário",
-      "saved2Title": "Envio",
-      "saved3Title": "Pagamento",
-      "demoLabel": "Experimente"
+      "demoLabel": "Experimente",
+      "shots": "A lista de respostas rápidas acima da caixa de mensagem ao digitar /|Uma mensagem em espanhol na conversa com a tradução em inglês abaixo|Uma resposta sugerida com os botões para enviar ou colocar na caixa de mensagem"
     },
     "contacts": {
       "nav": "Clientes",
       "title": "Saiba com quem você está falando",
       "body": "O WA Pro adiciona seus contatos do WhatsApp cada vez que é iniciado. Adicione suas próprias etiquetas ao lado das do WhatsApp e importe ou exporte listas em CSV.",
-      "points": "Etiquetas próprias ao lado das do WhatsApp|Importação, exportação e edição em massa em CSV|Filtre por etiqueta, origem ou aniversário|Sincronize de novo sem reiniciar",
-      "import": "Importar CSV",
-      "export": "Exportar",
-      "columns": "Nome|Etiqueta|Última conversa",
-      "tags": "Atacado|Novo lead|Pago|Acompanhar",
-      "lastChat": "10:42|Ontem|Seg|Dom"
+      "points": "Etiquetas e notas ao lado da conversa aberta|Etiquetas próprias ao lado das do WhatsApp|Importação, exportação e edição em massa em CSV|Filtre por etiqueta, origem ou aniversário|Lembretes de acompanhamento ao lado da conversa",
+      "shot": "O cliente ao lado da conversa: etiquetas, uma nota, um lembrete, e-mail e idioma"
     },
     "campaigns": {
       "nav": "Campanhas",
       "title": "Fale com muitos clientes, cada um pelo nome",
       "body": "Escreva um modelo uma vez e o WA Pro preenche os dados de cada cliente. Anexe imagens ou arquivos, agende o envio e pause quando precisar.",
       "points": "Variáveis e variações aleatórias|Texto, imagens, arquivos, listas e eventos|Agende, pause e retome|Histórico de envios",
-      "templateLabel": "Modelo",
-      "template": "Oi {name}, seu pedido {order} já está pronto para retirada.",
-      "campaignName": "Reposição do fim de semana",
-      "status": "Enviando",
-      "progress": "64 de 120 enviados",
-      "pause": "Pausar",
-      "planNote": "Grátis: até 20 destinatários por envio com conta, 10 sem conta, e 3 envios por dia. Pro e Business não têm esse limite. Um envio agendado só sai enquanto o WA Pro está aberto. Escreva só para quem aceitou receber mensagens."
+      "planNote": "Grátis: até 20 destinatários por envio com conta, 10 sem conta, e 3 envios por dia. Pro e Business não têm esse limite. Um envio agendado só sai enquanto o WA Pro está aberto. Escreva só para quem aceitou receber mensagens.",
+      "shot": "A última etapa de um envio em massa: destinatários, mensagem com o nome, horário e velocidade"
     },
     "automation": {
       "nav": "Automação",
       "title": "Deixe respostas e tarefas de rotina rodarem sozinhas",
       "body": "Responda perguntas comuns com a sua base de conhecimento e deixe os Fluxos executarem várias etapas seguidas. No Business, plugins e webhooks conectam as conversas às suas outras ferramentas.",
       "points": "Respostas automáticas da sua base de conhecimento|Fluxos e encaminhamento automático|Plugins e webhooks com credenciais salvas",
-      "when": "Quando",
-      "whenText": "Um cliente pergunta o preço",
-      "then": "Então",
-      "thenText": "Responde com a base de conhecimento",
-      "and": "E",
-      "andText": "Marca como Novo lead e avisa vendas",
-      "planNote": "As respostas automáticas com IA também podem ser testadas no Grátis: 3 créditos cada, dos 50 por mês. Quando acabam, as respostas param. Pro e Business incluem mais créditos."
+      "planNote": "As respostas automáticas com IA também podem ser testadas no Grátis, sem a base de conhecimento: 3 créditos cada, dos 50 por mês. Quando acabam, as respostas param. Pro e Business incluem mais créditos.",
+      "shot": "A página de automação: resposta automática com IA ativada, uma regra para a noite e outra para chamadas perdidas"
     },
     "reports": {
       "nav": "Relatórios",
       "title": "Veja o que aconteceu nesta semana",
       "body": "Um painel mostra mensagens, resultados de campanhas e registro de chamadas. A análise com IA lê as conversas e resume o humor e os assuntos que os clientes trazem.",
       "points": "Estatísticas de mensagens e campanhas|Registro de chamadas ao lado das conversas|Resumos com IA de humor e assuntos",
-      "stats": "Mensagens|Respostas|Chamadas",
-      "mood": "Humor dos clientes",
-      "moodLabels": "Positivo|Neutro|Negativo",
-      "topics": "Assuntos da semana",
-      "topicList": "Prazo de entrega|Preço|Tamanhos|Trocas"
+      "shot": "A página de relatórios: mensagens recebidas e enviadas, tempo médio de resposta e um gráfico dos últimos 7 dias"
     },
     "more": {
       "title": "Mais ferramentas",
@@ -254,7 +230,7 @@
         "businessCredits": "10.000/mês, mais {credits, number} por conta extra",
         "businessStorage": "10 GB, mais {storage} por conta extra",
         "freeBulk": "20 destinatários (10 sem conta), 3 envios por dia",
-        "freeAutoReply": "Para experimentar, com os 50 créditos"
+        "freeAutoReply": "Para experimentar, sem base de conhecimento, com os 50 créditos"
       },
       "rows": {
         "price": "Preço (USD)",
@@ -425,50 +401,12 @@
       "pricing": "Comparar planos"
     },
     "scene": {
-      "label": "Exemplo: WhatsApp Web com o WA Pro na barra esquerda e no painel lateral",
-      "search": "Buscar conversas",
-      "chats": {
-        "maya": {
-          "preview": "Ainda tem a bolsa azul?",
-          "time": "10:42"
-        },
-        "ravi": {
-          "preview": "Obrigado, pagamento feito",
-          "time": "10:15"
-        },
-        "ana": {
-          "preview": "Posso trocar o tamanho?",
-          "time": "09:58"
-        },
-        "lumi": {
-          "preview": "O pedido #2041 está pronto",
-          "time": "Ontem"
-        },
-        "budi": {
-          "preview": "Vocês entregam no domingo?",
-          "time": "Ontem"
-        }
-      },
-      "status": "online",
-      "composer": "Digite uma mensagem",
+      "label": "WA Pro ao lado de uma conversa no WhatsApp Web: resposta sugerida, etiquetas, uma nota e um lembrete para o cliente",
+      "caption": "Gravado no WA Pro em inglês, com clientes fictícios.",
+      "play": "Reproduzir o vídeo",
+      "pause": "Pausar o vídeo",
       "translate": "Traduzir",
-      "aiReply": "Resposta IA",
-      "suggestion": "Resposta sugerida",
-      "send": "Enviar",
-      "sent": "Enviado",
-      "customer": "Cliente",
-      "tag1": "Cliente quente",
-      "tag2": "Campinas",
-      "tag3": "Bolsas",
-      "note": "Perguntou da bolsa azul. Retomar na sexta se não houver pedido.",
-      "followUp": "Follow-up",
-      "followUpTime": "Sexta, 10:00",
-      "incoming": "Oi! Ainda tem a bolsa azul? Consegue chegar em Campinas esta semana?",
-      "reply": "Tem sim, restam 2 na cor azul! A entrega para Campinas leva de 2 a 3 dias. Quer que eu separe uma?",
-      "today": "Hoje",
-      "catalog": "Chegaram cores novas da bolsa!",
-      "product": "Bolsa de palha",
-      "price": "R$ 189"
+      "aiReply": "Resposta IA"
     },
     "features": {
       "title": "Responda, acompanhe e envie em um só lugar",
@@ -505,8 +443,7 @@
       "followUp": {
         "title": "Veja quem ainda está esperando",
         "body": "A página Hoje lista as conversas que precisam de resposta e há quanto tempo esperam. No Pro, transforme uma mensagem em tarefa.",
-        "listTitle": "Esperando sua resposta",
-        "waiting": "25 min|2 h|1 d"
+        "shot": "A página Hoje do WA Pro com cinco conversas à espera de resposta e há quanto tempo esperam"
       }
     },
     "plans": {
@@ -517,7 +454,7 @@
     "faq": {
       "title": "O que saber antes de instalar",
       "q1": "Onde ficam os meus dados?",
-      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, você mesmo pode ativar a sincronização na nuvem. Dados como contatos, modelos, tarefas, chamadas e arquivos também ficam guardados nos nossos servidores, para uso em outros dispositivos. As mensagens das conversas também ficam guardadas nos nossos servidores. Em um espaço de trabalho Business, os administradores podem ver as conversas, os contatos, as chamadas, as tarefas e as campanhas que os membros sincronizaram.",
+      "a1": "No plano Grátis, contatos, modelos e configurações ficam no seu computador. No Pro e no Business, você mesmo pode ativar a sincronização na nuvem. Com ela ativada, dados como contatos, modelos, tarefas, chamadas e arquivos também ficam guardados nos nossos servidores, para uso em outros dispositivos. As mensagens das conversas também passam a ficar guardadas nos nossos servidores. Em um espaço de trabalho Business, os administradores podem ver os dados que os membros sincronizaram, como conversas, contatos, chamadas, tarefas e campanhas.",
       "q2": "O que a IA vê?",
       "a2": "Quando uma função de IA é usada, como tradução, rascunho, resposta automática com IA ou análise de conversas, as mensagens necessárias vão para o nosso servidor e de lá para um provedor de IA. Essas funções exigem uma conta.",
       "q3": "O WhatsApp pode restringir a minha conta?",

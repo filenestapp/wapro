@@ -24,6 +24,7 @@ export default function PricingPlans() {
       if (button) setPill({left: button.offsetLeft, width: button.offsetWidth});
     };
     measure();
+    if (!('ResizeObserver' in window)) return;
     const observer = new ResizeObserver(measure);
     observer.observe(group);
     return () => observer.disconnect();
