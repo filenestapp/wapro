@@ -19,8 +19,9 @@ npm run update:wa-js -- --verify        # rebuild the recorded commit and compar
 ```
 
 An update applies the WAPro changes to the new commit, builds it, and writes the
-bundle, the notices, the changes and `source.json` together. When the changes
-conflict, the command stops and names a directory. Resolve the conflict there,
+bundle, the notices, `THIRD-PARTY-LICENSES`, `LICENSE`, the changes and
+`source.json` together. When the changes conflict, the command stops and names a
+directory. Resolve the conflict there,
 continue the cherry-pick, and run the command again with `--work-dir`.
 
 To change WA-JS itself, prefer a pull request to the WA-JS project. For a change

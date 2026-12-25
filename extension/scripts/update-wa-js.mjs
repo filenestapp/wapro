@@ -5,7 +5,7 @@
 
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -66,6 +66,9 @@ function prepareSource(directory, record, target) {
   }
 }
 
+// The published files of these packages contain their dependencies, so Webpack does not name those.
+const packagesWithInlinedDependencies = ['compressorjs'];
+
 /** The license texts of the packages that Webpack put into the bundle, some of which carry no notice in the code. */
 function packageLicenses(directory, statsFile) {
   const names = new Set();
@@ -78,6 +81,10 @@ function packageLicenses(directory, statsFile) {
   };
   collect(JSON.parse(readFileSync(statsFile, 'utf8')).modules);
   if (names.size === 0) throw new Error('The build statistics name no packages.');
+  for (const name of packagesWithInlinedDependencies.filter((entry) => names.has(entry))) {
+    const { dependencies } = JSON.parse(readFileSync(join(directory, 'node_modules', name, 'package.json'), 'utf8'));
+    for (const dependency of Object.keys(dependencies ?? {})) names.add(dependency);
+  }
 
   const texts = [...names].sort().map((name) => {
     const packageDirectory = join(directory, 'node_modules', name);
@@ -94,7 +101,14 @@ function build(directory) {
   // The packages need no install scripts, and WA-JS's own "prepare" would build twice.
   run('npm', ['ci', '--ignore-scripts', '--no-audit', '--no-fund'], directory);
   const stats = join(directory, 'dist/stats.json');
-  run('npm', ['run', 'build:prd', '--', `--json=${stats}`], directory);
+  mkdirSync(dirname(stats), { recursive: true });
+  rmSync(stats, { force: true });
+  if (!run('npm', ['run', 'build:prd', '--', `--json=${stats}`], directory, { allowFailure: true })) {
+    // With --json, Webpack writes its errors to the file instead of the terminal.
+    const errors = existsSync(stats) ? JSON.parse(readFileSync(stats, 'utf8')).errors : [];
+    const details = errors.map(({ moduleName, loc, message }) => `${moduleName ?? ''} ${loc ?? ''}\n${message}`.trim());
+    throw new Error(['The WA-JS build failed.', ...details, `The sources are in ${directory}.`].join('\n\n'));
+  }
   const bundle = join(directory, 'dist/wppconnect-wa.js');
   const notices = `${bundle}.LICENSE.txt`;
   run(process.execPath, ['--check', bundle], directory);

@@ -36,7 +36,7 @@ jobs:
           echo "Bundled: $version ($commit). Latest release: $latest. Changed source files: $sources." | tee -a "$GITHUB_STEP_SUMMARY"
           [[ "$sources" -gt 0 ]] || exit 0
 
-          # The marker keeps the workflow away from Issues that a person opened under the same title.
+          # The author and the marker limit the workflow to the Issue that it opened itself.
           marker='<!-- wa-js-updates -->'
           {
             echo "$marker"
@@ -44,7 +44,7 @@ jobs:
             echo
             echo "[Compare the changes](https://github.com/wppconnect-team/wa-js/compare/$commit...main). To update, run \`npm run update:wa-js\` in \`extension/\` on a task branch and follow \`extension/vendor/wa-js/README.md\`."
           } > body.md
-          number="$(gh issue list --state open --limit 200 --search "in:title \"$TITLE\"" --json number,body --jq "[.[] | select(.body | startswith(\"$marker\"))][0].number // empty")"
+          number="$(gh issue list --state open --author "app/github-actions" --limit 200 --search "in:title \"$TITLE\"" --json number,body --jq "[.[] | select(.body | startswith(\"$marker\"))][0].number // empty")"
           if [[ -n "$number" ]]; then
             gh issue edit "$number" --body-file body.md
           else
