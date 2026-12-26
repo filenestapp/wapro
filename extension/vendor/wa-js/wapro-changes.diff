@@ -50,7 +50,7 @@ index a0462766a402964cb1d98ef27050db58130cf52b..91b6bf32df94e89377946aa737879b0f
  
    for (const msg of msgsId) {
 diff --git a/src/chat/functions/sendFileMessage.ts b/src/chat/functions/sendFileMessage.ts
-index 76e77739c326e3c50579c3a7ba1b06ad181dc34f..cff8574de8c7159b4c62e49e67bc4621fb48f324 100644
+index 76e77739c326e3c50579c3a7ba1b06ad181dc34f..be569375caf1500b225ad20b8e59f89101c80628 100644
 --- a/src/chat/functions/sendFileMessage.ts
 +++ b/src/chat/functions/sendFileMessage.ts
 @@ -16,6 +16,7 @@
@@ -79,8 +79,21 @@ index 76e77739c326e3c50579c3a7ba1b06ad181dc34f..cff8574de8c7159b4c62e49e67bc4621
  
    if ((options as any).buttons) {
      // The interactive header needs the media kind (document/image/video)
+@@ -400,7 +401,11 @@ export async function sendFileMessage(
+     await markIsRead(chat.id).catch(() => null);
+   }
+ 
+-  await mediaPrep.waitForPrep();
++  try {
++    await mediaPrep.waitForPrep();
++  } catch (error: any) {
++    throw new WPPError('file_prep_failed', error?.message || String(error));
++  }
+   const mediaData =
+     (mediaPrep as any)._mediaData || (mediaPrep as any).mediaData;
+   if ((options as any)?.isPtv) {
 diff --git a/src/chat/functions/sendRawMessage.ts b/src/chat/functions/sendRawMessage.ts
-index c0177394c01dd53ad8254799273651a004b336e9..e320169bab44682d05dc6fb10cda1a1d488405cc 100644
+index c0177394c01dd53ad8254799273651a004b336e9..f538f051dfa542161f74730c462c863680b23c7d 100644
 --- a/src/chat/functions/sendRawMessage.ts
 +++ b/src/chat/functions/sendRawMessage.ts
 @@ -16,6 +16,7 @@
@@ -91,31 +104,21 @@ index c0177394c01dd53ad8254799273651a004b336e9..e320169bab44682d05dc6fb10cda1a1d
  import { assertFindChat } from '../../assert';
  import { getAnnouncementGroup } from '../../community';
  import { WPPError } from '../../util';
-@@ -48,14 +49,16 @@ const debug = Debug('WA-JS:message');
- export async function sendRawMessage(
-   chatId: any,
-   rawMessage: RawMessage,
--  options: SendMessageOptions = {}
-+  options: SendMessageOptions = {},
-+  alreadySent = false
- ): Promise<SendMessageReturn> {
-   options = {
-     ...defaultSendMessageOptions,
+@@ -55,7 +56,7 @@ export async function sendRawMessage(
      ...options,
    };
  
 -  const chat = await assertFindChat(chatId);
-+  const onLookupError = alreadySent ? undefined : beforeQueue;
-+  const chat = await assertFindChat(chatId).catch(onLookupError);
++  const chat = await assertFindChat(chatId).catch(beforeQueue);
  
    /**
     * When the group is groupType 'COMMUNITY', its a instance of a group created, you can
-@@ -72,7 +75,7 @@ export async function sendRawMessage(
+@@ -72,7 +73,7 @@ export async function sendRawMessage(
      }
    }
  
 -  rawMessage = await prepareRawMessage(chat, rawMessage, options);
-+  rawMessage = await prepareRawMessage(chat, rawMessage, options).catch(onLookupError);
++  rawMessage = await prepareRawMessage(chat, rawMessage, options).catch(beforeQueue);
  
    if (options.markIsRead) {
      debug(`marking chat is read before send message`);
@@ -235,7 +238,7 @@ index fb456ff20d8ade1539d2cb56e7f08de21ea81da3..f31be0c4833ac3aa0dd174df6c1810bc
  function registerRequireAuthEvent() {
    let fired = false;
 diff --git a/src/conn/functions/getMyUserLid.ts b/src/conn/functions/getMyUserLid.ts
-index 9678251e22bfd132558cd91bc1cfa6e03a7e12b5..9c641160c6a02e33c573193efe63a1cb26058049 100644
+index 9678251e22bfd132558cd91bc1cfa6e03a7e12b5..92bf91c7b42c85cb8c58251930d6f3508177fc5e 100644
 --- a/src/conn/functions/getMyUserLid.ts
 +++ b/src/conn/functions/getMyUserLid.ts
 @@ -14,6 +14,7 @@
@@ -246,7 +249,20 @@ index 9678251e22bfd132558cd91bc1cfa6e03a7e12b5..9c641160c6a02e33c573193efe63a1cb
  import { UserPrefs, Wid } from '../../whatsapp';
  
  /**
-@@ -38,5 +39,5 @@ export function getMyUserLid(): Wid {
+@@ -28,7 +29,11 @@ import { UserPrefs, Wid } from '../../whatsapp';
+ export function getMyUserLid(): Wid {
+   const userPrefs = UserPrefs;
+   if (typeof userPrefs?.getMeLidUserOrThrow === 'function') {
+-    return userPrefs.getMeLidUserOrThrow();
++    try {
++      return userPrefs.getMeLidUserOrThrow();
++    } catch (error: any) {
++      throw new ChatLookupError(error?.message || String(error));
++    }
+   }
+ 
+   if (typeof userPrefs?.getMaybeMeLidUser === 'function') {
+@@ -38,5 +43,5 @@ export function getMyUserLid(): Wid {
      }
    }
  
@@ -568,20 +584,6 @@ index e17ee4d88ea9f7d79c28cbde313e467f371719b3..94cbe97a82abff486fd437727a1b291d
  
      if (typeof entry?.factory === 'function') {
        // Not run yet: read its code instead of running it.
-diff --git a/src/order/functions/decline.ts b/src/order/functions/decline.ts
-index ced0b0f0c4489155af5959890db17c550eb6b23c..58fe6bbd31f419dfa4b77f098d9f88d7c911259b 100644
---- a/src/order/functions/decline.ts
-+++ b/src/order/functions/decline.ts
-@@ -194,7 +194,6 @@ export async function decline(options: DeclineOrderOptions): Promise<void> {
-     },
-   };
- 
--  await sendRawMessage(chat.id, interactiveMessage, {
--    quotedMsg: msg,
--  });
-+  // The cancellation has already been sent.
-+  await sendRawMessage(chat.id, interactiveMessage, { quotedMsg: msg }, true);
- }
 diff --git a/src/util/errors.ts b/src/util/errors.ts
 index 87ce9cc9746ca1aaba8fb500b1ad2915df0ec8f0..ad6148dced2dd3c6f3fdbb2f053c7251a125fee6 100644
 --- a/src/util/errors.ts
