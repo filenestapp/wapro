@@ -31,6 +31,7 @@ else
         extension=true desktop=true admin=true ;;
       # The desktop app bundles the extension, and a desktop test reads its content script.
       extension/*) extension=true desktop=true ;;
+      scripts/wa-js-updates.py) extension=true ;;
       # A desktop test reads the desktop build workflow.
       desktop/* | .github/workflows/desktop-*.yml) desktop=true ;;
       # A server test reads the permission list in this file.

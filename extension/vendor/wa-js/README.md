@@ -42,3 +42,22 @@ gh api "repos/wppconnect-team/wa-js/compare/$(jq -r .commit vendor/wa-js/source.
 `npm test` checks the files against `source.json`. It cannot test WhatsApp Web:
 before merging an update, check signing in, reading chats and sending a message
 to your own number in the real WhatsApp Web.
+
+## Daily pull request
+
+The **WA-JS updates** workflow runs daily at 09:00 Singapore time and can be
+started manually on `main`. It skips a commit already bundled or proposed, and
+a rebuild that changes neither the bundle nor the WAPro patch.
+
+A read-only job builds one WA-JS commit and tests the extension without shared
+dependency caches. A separate job checks the six files, their checksums and
+the commit's ancestry without running the bundle. It prepares one commit on
+`automation/wa-js-update` from `main` and starts CI on that branch. It never
+merges. If someone changes the branch, the workflow reports it in **Update the
+bundled WA-JS** and leaves the branch alone. The same Issue links to failed
+runs and provides a comparison link to open the pull request by hand when
+GitHub refuses automatic creation.
+
+Review the upstream comparison and the WAPro patch. Run
+`npm run update:wa-js -- --verify` and complete the real WhatsApp Web checks
+above before merging.
