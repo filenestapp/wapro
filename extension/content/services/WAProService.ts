@@ -671,6 +671,7 @@ export class WAProService extends Singleton<WAProService> {
 
   // Send file message
   public async sendFileMessage(contactId: string, file: any, caption?: string): Promise<messageSendResult> {
+    let stage: 'prepare' | 'send' | 'result' = 'prepare';
     try {
       // Convert data URL to File object if needed
       let fileToSend = file;
@@ -715,25 +716,19 @@ export class WAProService extends Singleton<WAProService> {
         return 'document'; // Default fallback
       };
 
-      // Use WPP to send file message
-      const result = await window.WPP?.chat.sendFileMessage(contactId, fileToSend, {
+      const chat = window.WPP?.chat;
+      if (typeof chat?.sendFileMessage !== 'function') return failedSend('File message send failed');
+      const options = {
         type: getFileType(fileToSend),
         caption: caption || '',
         filename: fileToSend.name,
         createChat: true
-      });
+      };
 
-      debugLogger.log('File message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'File message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
+      stage = 'send';
+      const result = await chat.sendFileMessage(contactId, fileToSend, options);
+      stage = 'result';
+      if (!result) return failedSend('Message send no result');
       const sendMsgResult = await result.sendMsgResult;
       debugLogger.log('Message sent result:', sendMsgResult);
       return {
@@ -744,7 +739,11 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending file message:', error);
-      return failedSend(error);
+      // Only local preparation and WA-JS validation before sendToChat prove the file was not sent.
+      if (stage === 'prepare' || (stage === 'send' && (
+        error === 'invalid_data_url' || ['invalid_wid', 'chat_not_found', 'file_too_large'].includes(error?.code)
+      ))) return failedSend(error);
+      return failedSend('Message send no result');
     }
   }
 

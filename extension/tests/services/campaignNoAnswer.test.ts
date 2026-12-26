@@ -99,20 +99,45 @@ it('a result that says nothing about the message leaves it unconfirmed', async (
   expect(await results()).toEqual(['SEND_UNCONFIRMED', 'SEND_UNCONFIRMED', 'ERROR_UNKNOWN', 'success', 'success'])
 })
 
-it('stores file errors as text and keeps uncertain file sends unconfirmed', async () => {
-  const sendFileMessage = vi.fn()
-    .mockRejectedValueOnce(new Error('Upload refused'))
-    .mockRejectedValueOnce('File too large')
-    .mockRejectedValueOnce({ code: 400 })
-    .mockResolvedValueOnce({ sendMsgResult: { messageSendResult: 'ERROR_NETWORK' } })
-    .mockResolvedValueOnce({ sendMsgResult: null })
+function sendFiles(sendFileMessage: ReturnType<typeof vi.fn>) {
   ;(window as any).WPP = { chat: { sendFileMessage } }
   const service = WAProService.getInstance()
   page = (called, [id, file, caption]) => called === 'openChat' ? true : service.sendFileMessage(id, file, caption)
-  const campaign = await send({ messageContent: '', messageMedia: [{ name: 'a', type: 'image/png', data: 'data:image/png;base64,AA==' }] })
+  return send({ messageContent: '', messageMedia: [{ name: 'a', type: 'image/png', data: 'data:image/png;base64,AA==' }] })
+}
+
+it('keeps file validation errors failed and rejections before and after registration unconfirmed', async () => {
+  const tooLarge = Object.assign(new Error('File too large'), { code: 'file_too_large' })
+  const sendFileMessage = vi.fn()
+    .mockRejectedValueOnce(tooLarge)
+    .mockRejectedValueOnce(new Error('Connection lost'))
+    .mockImplementationOnce(async () => ({ id: 'registered', sendMsgResult: Promise.reject(tooLarge) }))
+    .mockRejectedValueOnce(Object.assign(new Error('Invalid recipient'), { code: 'invalid_wid' }))
+    .mockRejectedValueOnce(Object.assign(new Error('No chat'), { code: 'chat_not_found' }))
+  const campaign = await sendFiles(sendFileMessage)
   expect(campaign).toMatchObject({ status: 'completed', successCount: 0, failedCount: 5 })
   expect(sendFileMessage).toHaveBeenCalledTimes(5)
-  expect(await results()).toEqual(['Upload refused', 'File too large', 'Unknown error', 'SEND_UNCONFIRMED', 'SEND_UNCONFIRMED'])
+  expect(await results()).toEqual(['File too large', 'SEND_UNCONFIRMED', 'SEND_UNCONFIRMED', 'Invalid recipient', 'No chat'])
+})
+
+it('fails locally before sending and pauses after three consecutive unclear file sends', async () => {
+  const sendFileMessage = vi.fn()
+    .mockRejectedValueOnce('OK')
+    .mockRejectedValueOnce({ code: 400 })
+    .mockImplementationOnce(async () => ({ id: 'registered', sendMsgResult: Promise.reject(new Error('Lost ack')) }))
+  vi.spyOn(globalThis, 'fetch').mockRejectedValueOnce(new Error('Cannot read file'))
+  const campaign = await sendFiles(sendFileMessage)
+  expect(campaign).toMatchObject({ status: 'paused', failureReason: 'WHATSAPP_NOT_ANSWERING', successCount: 0 })
+  expect(sendFileMessage).toHaveBeenCalledTimes(3)
+  expect(await results()).toEqual(['Cannot read file', ...unconfirmed, 'pending'])
+})
+
+it('keeps missing file results and network errors unconfirmed', async () => {
+  await sendFiles(vi.fn()
+    .mockResolvedValueOnce({ sendMsgResult: { messageSendResult: 'ERROR_NETWORK' } })
+    .mockResolvedValueOnce({ sendMsgResult: null })
+    .mockResolvedValueOnce(undefined))
+  expect(await results()).toEqual([...unconfirmed, 'pending', 'pending'])
 })
 
 it('uses the fallback for empty send errors', async () => {

@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAProService } from '../../content/services/WAProService';
 import { workflowService } from '../../src/services/workflowService';
 import { APIError, apiClient } from '../../src/services/apiClient';
 import { isDispatching } from '../../src/services/bulkDispatchSession';
@@ -1112,6 +1113,38 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       }
     });
 
+    it('a late Flow with one ambiguous file send skips the nearby regular run', async () => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const sendFileMessage = vi.fn().mockRejectedValue(new Error('Lost connection'));
+      vi.stubGlobal('WPP', { chat: { sendFileMessage } });
+      try {
+        vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        await seedContacts(wsA, [['111@c.us', 'Alice']]);
+        const mediaFiles = [{ name: 'photo.png', type: 'image/png', data: 'data:image/png;base64,AA==' }];
+        await seedAction(wsA, 'daily-file', {
+          customMessage: JSON.stringify({ messageType: 'media', mediaFiles }),
+          schedule: { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt: new Date(2030, 0, 7, 9, 0).toISOString() },
+        });
+        vi.mocked(whatsappService.request).mockImplementation(async (type, payload) =>
+          type === 'SEND_FILE_MESSAGE'
+            ? WAProService.getInstance().sendFileMessage(payload.contactId, payload.file, payload.caption)
+            : { success: true });
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+        expect(sendFileMessage).toHaveBeenCalledTimes(1);
+        const nearby = new Date(2030, 0, 8, 9, 0);
+        vi.setSystemTime(nearby);
+        workflowSchedulerService.clearCache();
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+        expect(sendFileMessage).toHaveBeenCalledTimes(1);
+        const action = await getDatabaseForUser(wsA).actions.get('daily-file');
+        expect(JSON.parse(String(action?.action)).schedule).toMatchObject({ runCount: 1, skippedRunAt: nearby.toISOString() });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.useRealTimers();
+      }
+    });
+
     it('a daily Flow that ran late skips its regular run right after it, and other devices hear of it', async () => {
       vi.useFakeTimers({ toFake: ['Date'] });
       try {
@@ -1137,6 +1170,21 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('does not complete or repeat a to-do when the send result is unclear', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const db = getDatabaseForUser(wsA);
+      await db.todos.put({
+        id: 'unclear', title: 'Reminder', contactIds: ['111@c.us'], dueDate: new Date(Date.now() - 60_000),
+        autoExecute: true, executed: false, completed: false,
+        executionConfig: { type: 'message', customMessage: 'Hello' },
+      });
+      const request = vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'Message send no result' });
+      await todoSchedulerService.checkAndExecuteTodos();
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(await db.todos.get('unclear')).toMatchObject({ executed: true, completed: false, executionError: expect.any(String) });
+      expect(request.mock.calls.filter(([type]) => type === 'SEND_MESSAGE')).toHaveLength(1);
     });
 
     it('a due to-do that the plan refuses is ended also without a connection', async () => {
