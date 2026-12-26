@@ -94,7 +94,7 @@ func (h *AdminCampaignHandler) DeleteCampaign(c *gin.Context) {
 		return
 	}
 
-	if err := h.service.DeleteCampaign(c.Request.Context(), id); err != nil {
+	if err := h.service.DeleteCampaign(c.Request.Context(), id, campaign.TenantID, campaign.UserID); err != nil {
 		response.InternalServerError(c, h.t(c, "error.campaign.deleteFailed"), err)
 		return
 	}

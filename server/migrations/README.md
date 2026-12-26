@@ -387,3 +387,21 @@ To go back:
    ```
 
 3. Delete the row of this file from `schema_migrations` and start the older server.
+
+### Campaigns on several devices
+
+`20261226_001_campaign_devices_mysql.sql` adds the columns to `cloud_campaigns` that name the device and the
+run that send a campaign, with a request to cancel it, and an index. It also notes the WhatsApp number of the
+seat on each stored campaign. It can be run again.
+
+Run it before the server that comes with it, which cannot read campaigns without the columns. An older server
+works with them too. Campaigns written by an older server during the rollout can still have an empty number.
+Legacy routes accept them. Run the backfill again after the older server stops writing so the device routes
+can match them to their number.
+
+Roll back the server only before releasing the device-aware clients. After client release, keep this server version or later.
+For a pre-release rollback, the columns can stay. To remove them, drop the index
+`idx_cloud_campaigns_user_number` and the columns `whatsapp_number`, `assigned_device_id`,
+`assigned_device_label`, `active_run_token`, `cancel_requested_at`, `force_cancelled`, `control_version` and
+`progress_version`, and delete the row of this file from `schema_migrations`. After that nobody knows which
+device sends a campaign, so the devices keep their scheduled campaigns waiting.

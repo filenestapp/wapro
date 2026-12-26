@@ -26,7 +26,7 @@ func TestCreateCampaignWithUsedID(t *testing.T) {
 	c, _ := gin.CreateTestContext(recorder)
 	c.Set(string(middleware.UserContextKey), &models.User{})
 	c.Request = httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"id":"same","name":"Campaign"}`))
-	NewCampaignHandler(usedCampaignID{}, i18n.NewManager("en")).CreateByUser(c)
+	NewCampaignHandler(usedCampaignID{}, nil, i18n.NewManager("en")).CreateByUser(c)
 	if recorder.Code != http.StatusConflict || !strings.Contains(recorder.Body.String(), `"code":409`) {
 		t.Fatalf("%d %s", recorder.Code, recorder.Body)
 	}
