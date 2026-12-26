@@ -270,6 +270,57 @@ it('asks after restarting with a refused removal outside the last membership', a
   }
 });
 
+it.each(['timeout', 'unknown', 'partial'].flatMap(reply =>
+  ['restart', 'long idle'].map(gap => ({ reply, gap }))
+))('asks about an unconfirmed removal outside the last membership after $gap: $reply', async ({ reply, gap }) => {
+  const [a, b, c] = people;
+  use(devices[0]);
+  expect(await isCloudSyncEnabled()).toBe(true);
+  const label = whatsapp.add('VIP', [b]);
+  const panel = links[devices[0]];
+  await panel.run();
+  const [tag] = await customTagService.list();
+  const targets = reply === 'partial' ? [a, c] : [a];
+  const chats = whatsapp.lists.get(label)!.chats;
+  panel.start({ isRead: async () => true, read: readCloud });
+  try {
+    for (const id of targets) {
+      chats.add(id);
+      await editTags(contactService, { id }, () => ['VIP']);
+      await editTags(contactService, { id }, () => []);
+    }
+    vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+      if (type !== 'CHANGE_LIST') return whatsapp.request(type, payload);
+      whatsapp.requests.push({ type, payload });
+      if (reply === 'timeout') throw new Error('No reply');
+      if (reply === 'unknown') return { unknown: true };
+      chats.delete(c);
+      return { changed: [c] };
+    });
+    await panel.run();
+    expect(whatsapp.writes()).toMatchObject([{ payload: { remove: targets } }]);
+    expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value).toMatchObject({ members: [b], pending: { [a]: false } });
+  } finally {
+    panel.stop();
+    vi.mocked(whatsappService.request).mockImplementation(whatsapp.request);
+  }
+  if (gap === 'long idle') later(11 * 60_000);
+  const next = gap === 'restart' ? new TagLinks() : panel;
+  next.start({ isRead: async () => true, read: readCloud });
+  try {
+    await next.run();
+    later(31_000);
+    await next.run();
+    expect(await taggedHere('VIP')).toEqual([b]);
+    expect(cloud.contacts.get(a)!.customData.customTags).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(next.getView().links[tag.id!].untagged).toEqual([a]);
+  } finally {
+    next.stop();
+  }
+});
+
 it('two devices that see a new label at the same moment make one tag', async () => {
   whatsapp.add('VIP', [people[0]]);
   // The second one reads the cloud before the first one has written to it.

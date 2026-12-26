@@ -1435,7 +1435,8 @@ export class TagLinks {
       else if (tagged.has(id) === wanted) delete answers[id];
     }
     for (const side of ['tag', 'untag', 'label', 'unlabel'] as const) {
-      changes[side] = changes[side].filter(id => !answers[id]);
+      // Another chat cannot settle or reverse a write while its original chat is missing.
+      changes[side] = changes[side].filter(id => !answers[id] && !(state.pending?.[id] !== undefined && unavailable(id)));
     }
     const known = new Set((await customTagService.list()).map(({ name }) => name));
     const hasUnknownTag = (id: string) => tagsOf(byId.get(id)!).some(name => !known.has(name));
@@ -1502,7 +1503,7 @@ export class TagLinks {
       const missing = [...current.members].filter(who => current.tagged.has(who)
         && current.withChat.has(who) && !current.labelled.has(who));
       const empty = !list.chats.some(isPerson);
-      if (asked.has(id) || isMassRemoval(missing.length, current.members.size, empty)) return 'ask';
+      if (asked.has(id) || pending[id] === true || isMassRemoval(missing.length, current.members.size, empty)) return 'ask';
       if (!this.hasLasted(`person ${tagId} ${id}`, GONE_MS, seen, reading.readAt)) return 'wait';
       const carriers = [...this.seenLabel.get(`${list.id} ${id}`)?.sightings.keys() ?? []];
       const moved = current.unknown.some(chat => !others.includes(chat)) || current.labelled.has(reading.linked[id]);
@@ -1549,8 +1550,8 @@ export class TagLinks {
     const late = new Set(lateFound);
     // The tag can have been given and taken off again since the last comparison.
     const hadNoTag = (id: string) => neverHadTag(id, formerName, isOf(before, link) && before.contacts === then?.id ? then : null, now);
-    changes.tag = onlySure(changes.tag.filter(id => !late.has(id)), id => isBegun
-      || (!asked.has(id) && !mayHide(id) && (isNew(id) || hadNoTag(id))));
+    changes.tag = onlySure(changes.tag.filter(id => !late.has(id)), id => !asked.has(id) && pending[id] !== false
+      && (isBegun || (!mayHide(id) && (isNew(id) || hadNoTag(id)))));
     // The same for the label. And a contact that was deleted and saved again has lost its tags without anybody wanting that.
     const sureUnlabel = onlySure(changes.unlabel, id => !asked.has(id) && (this.takenHere.has(`${id} ${tag.name}`)
       || resume.has(id) || (isLive && !mayHide(id) && isSameContact(id, then, now))));

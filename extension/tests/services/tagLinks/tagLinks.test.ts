@@ -3329,6 +3329,62 @@ describe('checking each tag change at the time of the write', () => {
   });
 });
 
+it('asks before undoing an unconfirmed addition after a rename', async () => {
+  const { label, tag } = await linked([a, b]);
+  links.start(cloud);
+  whatsapp.lists.get(label)!.chats.delete(a);
+  await change(a, () => []);
+  await change(a, () => ['VIP']);
+  whatsapp.silent = ['CHANGE_LIST'];
+  await links.run();
+  expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value.pending[a]).toBe(true);
+  whatsapp.silent = [];
+  later(31_000);
+  await links.rename(tag, 'Gold');
+  await settle();
+  expect(await tagged('Gold')).toEqual([a, b]);
+  expect(whatsapp.members(label)).toEqual([b]);
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+});
+
+it.each(['tag', 'untag', 'label', 'unlabel'])('waits for the pending chat before an automatic %s', async action => {
+  const adding = action === 'untag' || action === 'unlabel';
+  const other = 'a@lid';
+  whatsapp.chats.add(other);
+  whatsapp.linked = { [a]: other, [other]: a };
+  const { tag, label } = await linked([b]);
+  const chats = whatsapp.lists.get(label)!.chats;
+  links.start(cloud);
+  if (!adding) {
+    chats.add(a);
+    await change(a, () => ['VIP']);
+  }
+  await change(a, () => adding ? ['VIP'] : []);
+  whatsapp.silent = ['CHANGE_LIST'];
+  await links.run();
+  links.stop();
+  const state = async () => (await db.settings.get(`tagLinkState:${tag.id}`))!.value;
+  expect((await state()).pending[a]).toBe(adding);
+  whatsapp.silent = [];
+  whatsapp.requests = [];
+  whatsapp.chats.delete(a);
+  chats.delete(a);
+  if (adding) chats.add(other);
+  await reopen(0);
+  await links.run();
+  expect((await state()).pending[a]).toBe(adding);
+
+  // Only the other chat can be read when one side changes again.
+  if (action === 'tag') chats.add(other);
+  else if (action === 'untag') chats.delete(other);
+  else await change(a, () => adding ? [] : ['VIP']);
+  later(31_000);
+  await settle();
+  expect(await tagged('VIP')).toEqual(action === 'untag' || action === 'label' ? [a, b] : [b]);
+  expect(whatsapp.writes()).toEqual([]);
+  expect((await state()).pending[a]).toBe(adding);
+});
+
 it('waits for the chat that carried a pending removal even when its linked chat remains', async () => {
   const lid = 'a@lid';
   whatsapp.chats.add(lid);
