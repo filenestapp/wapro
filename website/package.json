@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "check:release": "node scripts/check-release.mjs",
     "start": "next start",
     "lint": "next lint"
   },

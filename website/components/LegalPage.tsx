@@ -1,13 +1,18 @@
 import {getTranslations} from 'next-intl/server';
 import type {Metadata} from 'next';
+import Link from 'next/link';
+import {localePath} from '@/lib/locale-path';
 import {createPageMetadata} from '@/lib/seo';
+import CompanyDetails from './CompanyDetails';
 
-export type LegalDoc = 'privacy' | 'terms';
+export type LegalDoc = 'privacy' | 'terms' | 'refunds' | 'support';
 
 type LegalSection = {
   id: string;
   title: string;
+  intro?: string;
   content: string | string[];
+  closing?: string;
 };
 
 type LegalHighlight = {
@@ -27,7 +32,7 @@ export async function legalPageMetadata(locale: string, doc: LegalDoc): Promise<
 }
 
 /**
- * Shared layout for the privacy policy and terms: a readable single column,
+ * Shared layout for legal pages: a readable single column,
  * every section open, and a contents list beside it on wide screens.
  * Text comes from the `legal` namespace of each locale's messages; section ids
  * are the same in every locale so anchor links survive a language switch.
@@ -37,6 +42,7 @@ export default async function LegalPage({locale, doc}: {locale: string; doc: Leg
   const common = await getTranslations({locale, namespace: 'legal.common'});
   const highlights = t.raw('highlights') as LegalHighlight[];
   const sections = t.raw('sections') as LegalSection[];
+  const footnote = t.has('footnote') ? t('footnote') : '';
   const translationNote = common('translationNote');
 
   return (
@@ -82,11 +88,12 @@ export default async function LegalPage({locale, doc}: {locale: string; doc: Leg
             </ul>
           </section>
 
-          {sections.map((section) => (
+          {sections.map((section, index) => (
             <section key={section.id} id={section.id} aria-labelledby={`${section.id}-title`} className="mt-12 scroll-mt-28">
               <h2 id={`${section.id}-title`} className="text-[1.5rem] font-bold leading-tight tracking-[-0.015em]">
                 {section.title}
               </h2>
+              {section.intro && <p className="mt-4 text-ink-soft">{section.intro}</p>}
               {Array.isArray(section.content) ? (
                 <ul className="mt-4 space-y-3">
                   {section.content.map((item) => (
@@ -96,16 +103,30 @@ export default async function LegalPage({locale, doc}: {locale: string; doc: Leg
                     </li>
                   ))}
                 </ul>
+              ) : section.id === 'plans-and-billing' ? (
+                <p className="mt-4 text-ink-soft">
+                  {t.rich(`sections.${index}.content`, {
+                    refunds: (text) => (
+                      <Link href={localePath(locale, 'refunds')} className="text-grape-700 underline underline-offset-4">
+                        {text}
+                      </Link>
+                    ),
+                  })}
+                </p>
               ) : (
                 <p className="mt-4 text-ink-soft">{section.content}</p>
               )}
+              {section.closing && <p className="mt-4 text-ink-soft">{section.closing}</p>}
+              {section.id === 'contact' && <CompanyDetails className="mt-4 space-y-2" />}
             </section>
           ))}
 
-          <div className="mt-14 space-y-3 border-t border-line pt-6 text-[0.9375rem] text-ink-mute">
-            <p>{t('footnote')}</p>
-            {translationNote && <p>{translationNote}</p>}
-          </div>
+          {(footnote || translationNote) && (
+            <div className="mt-14 space-y-3 border-t border-line pt-6 text-[0.9375rem] text-ink-mute">
+              {footnote && <p>{footnote}</p>}
+              {translationNote && <p>{translationNote}</p>}
+            </div>
+          )}
         </div>
       </div>
     </div>

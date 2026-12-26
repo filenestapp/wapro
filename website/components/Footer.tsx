@@ -3,6 +3,7 @@ import Link from 'next/link';
 import {CHROME_WEB_STORE_URL} from '@/lib/seo';
 import {localePath} from '@/lib/locale-path';
 import BrandMark from './BrandMark';
+import CompanyDetails from './CompanyDetails';
 
 export default function Footer() {
   const t = useTranslations('footer');
@@ -24,6 +25,8 @@ export default function Footer() {
       links: [
         {name: t('privacy'), href: localePath(locale, 'privacy')},
         {name: t('terms'), href: localePath(locale, 'terms')},
+        {name: t('refunds'), href: localePath(locale, 'refunds')},
+        {name: t('support'), href: localePath(locale, 'support')},
       ],
     },
   ];
@@ -61,6 +64,7 @@ export default function Footer() {
       </div>
 
       <div className="border-t border-line">
+        <CompanyDetails className="mx-auto flex max-w-6xl flex-wrap gap-x-6 gap-y-2 px-5 pt-6 text-sm sm:px-8" />
         <div className="mx-auto flex max-w-6xl flex-col gap-2 px-5 py-6 text-sm text-ink-mute sm:flex-row sm:justify-between sm:px-8">
           <p>{t('copyright', {year: new Date().getFullYear()})}</p>
           <p>{t('disclaimer')}</p>

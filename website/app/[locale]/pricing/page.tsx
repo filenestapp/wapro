@@ -68,6 +68,7 @@ export default async function PricingPage({params}: {params: Promise<{locale: st
 
 function PricingContent({locale}: {locale: string}) {
   const t = useTranslations('pricing');
+  const refunds = useTranslations('legal.refunds');
 
   return (
     <>
@@ -94,12 +95,20 @@ function PricingContent({locale}: {locale: string}) {
       <section id="faq" className="mx-auto mt-24 max-w-6xl scroll-mt-20 px-5 sm:px-8 lg:mt-32" aria-labelledby="faq-title">
         <div className="grid gap-10 lg:grid-cols-[0.8fr_1.2fr] lg:gap-16">
           <h2 id="faq-title" className="text-h2 font-bold tracking-[-0.03em]">{t('faqTitle')}</h2>
-          <FaqList
-            items={faqs.map((n) => ({
-              question: t(`faq.q${n}`),
-              answer: t(`faq.a${n}`, {...EXTRA_SEAT_PRICES, ...EXTRA_SEAT_AMOUNTS}),
-            }))}
-          />
+          <div>
+            <FaqList
+              items={faqs.map((n) => ({
+                question: t(`faq.q${n}`),
+                answer: t(`faq.a${n}`, {...EXTRA_SEAT_PRICES, ...EXTRA_SEAT_AMOUNTS}),
+              }))}
+            />
+            <Link
+              href={localePath(locale, 'refunds')}
+              className="mt-6 inline-block font-semibold text-grape-700 underline underline-offset-4"
+            >
+              {refunds('title')}
+            </Link>
+          </div>
         </div>
       </section>
 

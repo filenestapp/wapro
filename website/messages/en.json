@@ -345,9 +345,13 @@
     "description": "WA Pro helps solo sellers and small teams sell and support customers on WhatsApp.",
     "product": "Product",
     "company": "Company",
+    "address": "Address",
+    "supportEmail": "Support email",
     "legal": "Legal",
     "privacy": "Privacy Policy",
     "terms": "Terms of Service",
+    "refunds": "Refund Rules",
+    "support": "Support Commitment",
     "extensionStore": "WA Pro on the Chrome Web Store",
     "copyright": "© {year} Wapro.ai",
     "disclaimer": "WA Pro is an independent product and is not affiliated with WhatsApp or Meta."
@@ -560,7 +564,7 @@
       "metaDescription": "Terms that govern use of WA Pro, the Wapro.ai website, and related WhatsApp workflow services.",
       "title": "Terms of Service",
       "summary": "The short version: use WA Pro responsibly, respect customer consent, and keep your workspace secure.",
-      "updated": "Last updated: April 24, 2026",
+      "updated": "Last updated on 26 December 2026",
       "footnote": "These terms are a public-facing summary for the website and product experience. Additional contract terms, marketplace terms, data processing terms, or enterprise agreements may apply depending on your plan and purchasing channel.",
       "highlights": [
         {
@@ -595,7 +599,7 @@
         {
           "id": "plans-and-billing",
           "title": "Plans and billing",
-          "content": "Paid plans, renewals, trials, cancellations, and refunds may be handled through the applicable billing or marketplace flow. Feature limits can vary by plan and may change as the product evolves."
+          "content": "Renewals, cancellations and refunds follow our <refunds>refund rules</refunds>. Feature limits can vary by plan and may change as the product evolves."
         },
         {
           "id": "data-and-privacy",
@@ -616,6 +620,134 @@
           "id": "contact",
           "title": "Contact",
           "content": "For questions about these terms, contact support through the official Wapro.ai channels or email privacy@wapro.ai for legal or data-related requests."
+        }
+      ]
+    },
+    "refunds": {
+      "metaTitle": "Refund Rules - Wapro.ai",
+      "metaDescription": "Learn how to cancel renewal, when you qualify for a refund and how to request one.",
+      "title": "Refund Rules",
+      "summary": "Learn how to cancel renewal, when you qualify for a refund and how to request one.",
+      "updated": "Last updated on 26 December 2026",
+      "highlights": [
+        {
+          "title": "Renewals",
+          "text": "You can cancel renewal at any time on the billing page."
+        },
+        {
+          "title": "Trials",
+          "text": "New workspaces get a free 14-day Pro trial."
+        },
+        {
+          "title": "Refund requests",
+          "text": "We reply within 5 business days."
+        }
+      ],
+      "sections": [
+        {
+          "id": "cancel-renewal",
+          "title": "Canceling renewal",
+          "content": "You can cancel renewal at any time on the billing page. You can use your plan until the end of the period you paid for. Then you switch to Free. Canceling renewal does not trigger an automatic refund."
+        },
+        {
+          "id": "trials",
+          "title": "Trials",
+          "content": "New workspaces get a 14-day Pro trial at no charge. If you start the trial on the payment page and provide a payment method, you’ll be charged automatically when the trial ends. Cancel before it ends if you don’t want to continue. Business has no trial and starts as soon as you pay."
+        },
+        {
+          "id": "eligible-refunds",
+          "title": "When you qualify for a refund",
+          "content": [
+            "You can request a full refund within 14 days of the first time your workspace buys a paid plan. This applies once per workspace.",
+            "Within 14 days of an automatic annual renewal, you can request a refund for that renewal.",
+            "We refund duplicate or incorrect charges in full once we verify them. There’s no limit on how many times this applies.",
+            "If paid features are unavailable for at least 72 hours in a row because of an issue on our end, you can request a refund for the days they were unavailable."
+          ]
+        },
+        {
+          "id": "non-refundable",
+          "title": "When you don’t qualify for a refund",
+          "content": [
+            "Monthly renewals and any time left in the current period after you cancel.",
+            "If you reduce the number of seats, you pay less starting with the next billing period. We don’t refund what you’ve paid for the current period.",
+            "If you want to switch from Business to Pro during a paid period, you must wait until the period ends. We don’t refund the difference.",
+            "Account restrictions or bans by WhatsApp, or the effects of changes by third parties such as WhatsApp or browser providers.",
+            "Accounts disabled for violating the Terms of Service."
+          ],
+          "closing": "If your case meets “When you qualify for a refund”, that section takes priority."
+        },
+        {
+          "id": "contact",
+          "title": "How to request a refund",
+          "content": "Email support from the address you registered with. Include your workspace name, the charge date and the reason for your request. Please don’t send your full card number, password or verification code. We reply within 5 business days.",
+          "closing": "Once approved, your refund goes back to your original payment method. Your bank determines when it arrives. After a full refund, your paid plan ends and your workspace switches to Free."
+        },
+        {
+          "id": "legal-rights",
+          "title": "Your legal rights",
+          "content": "If local law gives you additional rights to a refund or to withdraw from a purchase, that law takes priority."
+        }
+      ]
+    },
+    "support": {
+      "metaTitle": "Support Commitment - Wapro.ai",
+      "metaDescription": "Find out how to contact us, when to expect a reply and what we can help with.",
+      "title": "Support Commitment",
+      "summary": "Find out how to contact us, when to expect a reply and what we can help with.",
+      "updated": "Last updated on 26 December 2026",
+      "highlights": [
+        {
+          "title": "Languages",
+          "text": "Email support in Chinese or English."
+        },
+        {
+          "title": "Priority",
+          "text": "We prioritize login failures, billing errors and data security issues on every plan."
+        },
+        {
+          "title": "Account safety",
+          "text": "Our support team will never ask for your password or verification code."
+        }
+      ],
+      "sections": [
+        {
+          "id": "contact",
+          "title": "How to contact us",
+          "content": "Email support in Chinese or English. Our hours are Monday to Friday, 10:00–18:00 Beijing time, excluding public holidays."
+        },
+        {
+          "id": "response-times",
+          "title": "How soon we reply",
+          "intro": "First reply by plan",
+          "content": [
+            "Business customers get a reply within 1 business day.",
+            "Pro customers get a reply within 2 business days.",
+            "On Free, we do our best to reply but can’t guarantee a response time."
+          ],
+          "closing": "We prioritize login failures, billing errors and data security issues on every plan. These times cover only our first reply and don’t set a deadline for resolving the issue."
+        },
+        {
+          "id": "what-we-cover",
+          "title": "What we can help with",
+          "content": [
+            "Installation, login, billing and seats.",
+            "Using WA Pro features and issues with them.",
+            "Requests to view, correct, export or delete your personal information."
+          ]
+        },
+        {
+          "id": "what-we-cannot-do",
+          "title": "What we can’t do",
+          "content": [
+            "Restore accounts that WhatsApp has restricted or banned, or guarantee that your account won’t be restricted.",
+            "Fix your own webhooks, CRM or other third-party systems.",
+            "Guarantee uninterrupted service or delivery of every message."
+          ]
+        },
+        {
+          "id": "account-safety",
+          "title": "Protect your account",
+          "content": "Our support team will never ask for your password or verification code. If someone asks for either in WA Pro’s name, don’t share it. Let us know."
         }
       ]
     }
