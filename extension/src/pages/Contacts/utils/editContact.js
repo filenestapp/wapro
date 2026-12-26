@@ -51,9 +51,11 @@ export const editTags = async (contactService, contact, change, options) => {
           after = [...new Set(change(before))];
           return after;
         },
+        committed() {
+          window.dispatchEvent(new CustomEvent(TAGS_EDITED_EVENT, { detail: { id: contact.id, before, after, links: detail.links } }));
+        },
       },
     });
-    if (after) window.dispatchEvent(new CustomEvent(TAGS_EDITED_EVENT, { detail: { id: contact.id, before, after, links: detail.links } }));
     return after ?? [];
   }
   const customTags = [...new Set(change(stored?.customData?.customTags || []))];

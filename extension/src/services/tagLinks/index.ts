@@ -1743,7 +1743,10 @@ export class TagLinks {
         }).catch(() => undefined);
         if (answer) ids.forEach(id => this.noteChange(tagId, id));
         if (answer?.error) {
-          for (const id of ids) if (previous[id] === undefined) delete pending[id];
+          for (const id of ids) {
+            if (previous[id] === undefined) delete pending[id];
+            if (!adding && !changes.members.has(id) && !answers[id]) waiting.add(id);
+          }
           shown.isRefused = true;
           break;
         }

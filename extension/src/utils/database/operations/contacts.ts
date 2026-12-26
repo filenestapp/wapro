@@ -123,7 +123,10 @@ export const createContactOps = ({ db, log }: Deps) => ({
       if (changed && edit.saved) await edit.saved(db, before, (await db.contacts.get(id))!);
       return changed ? { before, customTags } : null;
     });
-    if (saved) invalidateContactCache();
+    if (saved) {
+      invalidateContactCache();
+      edit.committed?.();
+    }
     return saved;
   },
 

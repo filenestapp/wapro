@@ -267,12 +267,18 @@ it('watches each store, label and item collection once and follows replacements'
 
 it('passes list notifications and a change of chat to the panel', async () => {
   const host = { sendToIframe: vi.fn() };
-  const listener = new EventListener(host as any, {} as any, {});
+  const listener = new EventListener(host as any, {} as any, { id: 'me@c.us' });
   const added = vi.spyOn(window, 'addEventListener');
   listener.init();
   const handler = added.mock.calls.find(([name]) => name === 'message')![1] as any;
   const emit = (type: string, chatId?: string) => handler(new MessageEvent('message', { data: { type, payload: { chatId } } }));
   try {
+    const update = { type: 'UPDATE_LABEL_EVENT', payload: { number: 'me@c.us', chatId: 'a@c.us', labelIds: ['1'], type: 'remove' } };
+    await handler(new MessageEvent('message', { data: update }));
+    expect(host.sendToIframe).toHaveBeenLastCalledWith(update);
+    await handler(new MessageEvent('message', { data: { ...update, payload: { ...update.payload, number: 'other@c.us' } } }));
+    expect(host.sendToIframe).toHaveBeenLastCalledWith({ type: 'LISTS_CHANGED' });
+    host.sendToIframe.mockClear();
     await emit('LISTS_CHANGED');
     await emit('LISTS_FOCUS');
     await emit('ACTIVE_CHAT_CHANGED', 'a@c.us');
