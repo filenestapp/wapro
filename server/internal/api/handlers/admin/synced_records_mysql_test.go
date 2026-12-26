@@ -164,7 +164,7 @@ func TestSyncedRecordsMySQL(t *testing.T) {
 	}
 
 	// The deletions above, seen by a device that still has its copy with version 3.
-	owner := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1}
+	owner := &models.User{BaseModel: models.BaseModel{ID: 1}, TenantID: 1, ExternalID: "1"}
 	t.Run("a deleted timed reply does not come back from a device", func(t *testing.T) {
 		device := services.NewCloudTimeBasedReplyService(replyRepo)
 		listed := func() services.TimeBasedReplyEntryDTO {
@@ -238,7 +238,7 @@ func TestSyncedRecordsMySQL(t *testing.T) {
 
 	t.Run("a campaign that is deleted while a device writes stays deleted", func(t *testing.T) {
 		repo := repositories.NewCloudCampaignRepository(db)
-		row, err := repo.FindByUserIDAndExternalID(t.Context(), owner.ID, "new")
+		row, err := repo.FindByUserIDAndExternalID(t.Context(), owner.TenantID, owner.ID, "new")
 		if err != nil {
 			t.Fatal(err)
 		}

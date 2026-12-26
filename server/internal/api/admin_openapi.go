@@ -861,16 +861,19 @@ func adminOpenAPISchemas() gin.H {
 			"type":        "object",
 			"description": "Bulk message campaign and delivery status summary.",
 			"properties": gin.H{
-				"id":            gin.H{"type": "integer", "example": 9001},
-				"tenantId":      gin.H{"type": "integer", "example": 3},
-				"userId":        gin.H{"type": "integer", "example": 12},
-				"name":          gin.H{"type": "string", "example": "May renewal reminders"},
-				"status":        gin.H{"type": "string", "example": "running"},
-				"totalContacts": gin.H{"type": "integer", "example": 120},
-				"sentCount":     gin.H{"type": "integer", "example": 86},
-				"failedCount":   gin.H{"type": "integer", "example": 3},
-				"createdAt":     gin.H{"type": "string", "format": "date-time"},
-				"updatedAt":     gin.H{"type": "string", "format": "date-time"},
+				"id":                  gin.H{"type": "integer", "example": 9001},
+				"tenantId":            gin.H{"type": "integer", "example": 3},
+				"userId":              gin.H{"type": "integer", "example": 12},
+				"name":                gin.H{"type": "string", "example": "May renewal reminders"},
+				"status":              gin.H{"type": "string", "example": "running"},
+				"assignedDeviceLabel": gin.H{"type": "string", "description": "Device responsible for sending the campaign.", "example": "Chrome A"},
+				"cancelRequestedAt":   gin.H{"type": "string", "nullable": true, "description": "Time of the cancellation request.", "example": "2026-12-26 10:20:00"},
+				"forceCancelled":      gin.H{"type": "boolean", "description": "Ended without confirmation from the sending device.", "example": false},
+				"failureReason":       gin.H{"type": "string", "description": "Reason the campaign paused or failed.", "example": "SCHEDULE_MISSED"},
+				"successCount":        gin.H{"type": "integer", "example": 86},
+				"failedCount":         gin.H{"type": "integer", "example": 3},
+				"createdAt":           gin.H{"type": "string", "format": "date-time"},
+				"updatedAt":           gin.H{"type": "string", "format": "date-time"},
 			},
 		},
 		"TimeBasedReply": gin.H{
@@ -2110,7 +2113,7 @@ func exampleForSchema(name string) gin.H {
 	case "Todo":
 		return gin.H{"id": 701, "tenantId": 3, "userId": 12, "title": "Call customer", "status": "open"}
 	case "Campaign":
-		return gin.H{"id": 9001, "tenantId": 3, "userId": 12, "name": "May renewal reminders", "status": "running", "totalContacts": 120, "sentCount": 86, "failedCount": 3}
+		return gin.H{"id": 9001, "tenantId": 3, "userId": 12, "name": "May renewal reminders", "status": "running", "assignedDeviceLabel": "Chrome A", "cancelRequestedAt": "2026-12-26 10:20:00", "forceCancelled": false, "failureReason": "", "successCount": 86, "failedCount": 3}
 	case "TimeBasedReply":
 		return gin.H{"id": 61, "tenantId": 3, "userId": 12, "name": "After-hours reply", "startTime": "18:00", "endTime": "09:00", "replyText": "We will reply during business hours.", "isActive": true}
 	case "CustomTag":

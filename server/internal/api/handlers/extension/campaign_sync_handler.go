@@ -3,6 +3,7 @@ package extension
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -38,36 +39,36 @@ type campaignSyncPushPayload struct {
 }
 
 type campaignSyncItem struct {
-	ID             string                           `json:"id"`
-	Name           string                           `json:"name"`
-	MessageID      string                           `json:"messageId"`
-	ContactIDs     []string                         `json:"contactIds"`
-	Status         string                           `json:"status"`
-	ScheduledAt    string                           `json:"scheduledAt"`
-	CompletedAt    string                           `json:"completedAt"`
-	SuccessCount   int                              `json:"successCount"`
-	FailedCount    int                              `json:"failedCount"`
-	MessageContent string                           `json:"messageContent"`
-	MessageMedia   []services.CampaignMediaItem     `json:"messageMedia"`
-	MessageDelay   int                              `json:"messageDelay"`
-	FailureReason  string                           `json:"failureReason"`
-	FailedAt       string                           `json:"failedAt"`
-	PausedAt           string                                      `json:"pausedAt"`
-	ResumedAt          string                                      `json:"resumedAt"`
-	ContactResults     interface{}                                 `json:"contactResults"`           // Can be array or map (frontend compatibility)
-	ContactResultsMap  map[string][]services.CampaignContactResult   `json:"contactResultsMap"`        // New map format
-	CreatedAt          string                                      `json:"createdAt"`
-	UpdatedAt      string                           `json:"updatedAt"`
-	Version        uint                             `json:"version"`
-	Deleted        bool                             `json:"deleted"`
-	Source         string                           `json:"source"`
+	ID                string                                      `json:"id"`
+	Name              string                                      `json:"name"`
+	MessageID         string                                      `json:"messageId"`
+	ContactIDs        []string                                    `json:"contactIds"`
+	Status            string                                      `json:"status"`
+	ScheduledAt       string                                      `json:"scheduledAt"`
+	CompletedAt       string                                      `json:"completedAt"`
+	SuccessCount      int                                         `json:"successCount"`
+	FailedCount       int                                         `json:"failedCount"`
+	MessageContent    string                                      `json:"messageContent"`
+	MessageMedia      []services.CampaignMediaItem                `json:"messageMedia"`
+	MessageDelay      int                                         `json:"messageDelay"`
+	FailureReason     string                                      `json:"failureReason"`
+	FailedAt          string                                      `json:"failedAt"`
+	PausedAt          string                                      `json:"pausedAt"`
+	ResumedAt         string                                      `json:"resumedAt"`
+	ContactResults    interface{}                                 `json:"contactResults"`    // Can be array or map (frontend compatibility)
+	ContactResultsMap map[string][]services.CampaignContactResult `json:"contactResultsMap"` // New map format
+	CreatedAt         string                                      `json:"createdAt"`
+	UpdatedAt         string                                      `json:"updatedAt"`
+	Version           uint                                        `json:"version"`
+	Deleted           bool                                        `json:"deleted"`
+	Source            string                                      `json:"source"`
 }
 
 func buildCampaignUpsertFromSync(item campaignSyncItem) (services.CloudCampaignUpsert, error) {
 	dto := services.CloudCampaignDTO{
-		ID:             strings.TrimSpace(item.ID),
-		Name:           strings.TrimSpace(item.Name),
-		ContactIDs:     append([]string(nil), item.ContactIDs...),
+		ID:                strings.TrimSpace(item.ID),
+		Name:              strings.TrimSpace(item.Name),
+		ContactIDs:        append([]string(nil), item.ContactIDs...),
 		Status:            strings.TrimSpace(item.Status),
 		MessageContent:    item.MessageContent,
 		MessageMedia:      append([]services.CampaignMediaItem(nil), item.MessageMedia...),
@@ -352,6 +353,11 @@ func (h *CampaignSyncHandler) PushByUser(c *gin.Context) {
 	}
 
 	results, err := h.campaigns.PushByUser(c.Request.Context(), user, upserts)
+	var refusal *services.CampaignRefusal
+	if errors.As(err, &refusal) {
+		c.AbortWithStatusJSON(refusal.Status, gin.H{"code": refusal.Code, "message": refusal.Message})
+		return
+	}
 	if err != nil {
 		response.InternalServerError(c, h.t(c, "error.internal"), err)
 		return

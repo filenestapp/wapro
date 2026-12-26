@@ -11,7 +11,7 @@ import (
 type AdminCampaignService interface {
 	ListCampaigns(ctx context.Context, page, pageSize int, search, tenantID, status, userID string) ([]AdminCampaignResponse, int64, error)
 	GetCampaign(ctx context.Context, id string) (*AdminCampaignResponse, error)
-	DeleteCampaign(ctx context.Context, id string) error
+	DeleteCampaign(ctx context.Context, id string, tenantID, userID uint) error
 }
 
 type adminCampaignService struct {
@@ -45,8 +45,8 @@ func (s *adminCampaignService) GetCampaign(ctx context.Context, id string) (*Adm
 	return &resp, nil
 }
 
-func (s *adminCampaignService) DeleteCampaign(ctx context.Context, id string) error {
-	return s.repo.DeleteCampaign(ctx, id)
+func (s *adminCampaignService) DeleteCampaign(ctx context.Context, id string, tenantID, userID uint) error {
+	return s.repo.DeleteCampaign(ctx, id, tenantID, userID)
 }
 
 func (s *adminCampaignService) toResponse(campaign *models.CloudCampaign) AdminCampaignResponse {
@@ -57,7 +57,11 @@ func (s *adminCampaignService) toResponse(campaign *models.CloudCampaign) AdminC
 		}
 	}
 
-	var scheduledAt, completedAt, failedAt, pausedAt, resumedAt *string
+	var scheduledAt, completedAt, failedAt, pausedAt, resumedAt, cancelRequestedAt *string
+	if campaign.CancelRequestedAt != nil {
+		cancelRequestedAtStr := campaign.CancelRequestedAt.Format("2006-01-02 15:04:05")
+		cancelRequestedAt = &cancelRequestedAtStr
+	}
 	if campaign.ScheduledAt != nil {
 		scheduledAtStr := campaign.ScheduledAt.Format("2006-01-02 15:04:05")
 		scheduledAt = &scheduledAtStr
@@ -104,6 +108,10 @@ func (s *adminCampaignService) toResponse(campaign *models.CloudCampaign) AdminC
 		IsDeleted:      campaign.IsDeleted,
 		CreatedAt:      campaign.CreatedAt.Format("2006-01-02 15:04:05"),
 		UpdatedAt:      campaign.UpdatedAt.Format("2006-01-02 15:04:05"),
+
+		AssignedDeviceLabel: campaign.AssignedDeviceLabel,
+		CancelRequestedAt:   cancelRequestedAt,
+		ForceCancelled:      campaign.ForceCancelled,
 	}
 }
 
@@ -134,4 +142,10 @@ type AdminCampaignResponse struct {
 	UpdatedAt      string   `json:"updatedAt"`
 	TenantName     string   `json:"tenantName"`
 	UserEmail      string   `json:"userEmail"`
+
+	// The device that sends the campaign. Empty for a campaign of an older client.
+	AssignedDeviceLabel string  `json:"assignedDeviceLabel"`
+	CancelRequestedAt   *string `json:"cancelRequestedAt"`
+	// Ended without an answer of the device, which may still be sending
+	ForceCancelled bool `json:"forceCancelled"`
 }

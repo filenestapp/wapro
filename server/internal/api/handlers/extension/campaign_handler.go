@@ -2,9 +2,8 @@ package extension
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
-	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -17,12 +16,14 @@ import (
 
 type CampaignHandler struct {
 	campaigns  services.CloudCampaignService
+	billing    services.BillingService
 	translator *i18n.Manager
 	AbstractHandler
 }
 
-func NewCampaignHandler(service services.CloudCampaignService, translator *i18n.Manager) *CampaignHandler {
+func NewCampaignHandler(service services.CloudCampaignService, billing services.BillingService, translator *i18n.Manager) *CampaignHandler {
 	return &CampaignHandler{
+		billing:         billing,
 		campaigns:       service,
 		translator:      translator,
 		AbstractHandler: *NewAbstractHandler(translator),
@@ -52,6 +53,12 @@ type campaignRequest struct {
 	UpdatedAt         time.Time                                   `json:"updatedAt"`
 	Version           uint                                        `json:"version"`
 	Deleted           bool                                        `json:"deleted"`
+
+	// Only from clients that know which device sends a campaign
+	AssignedDeviceID    string `json:"assignedDeviceId"`
+	AssignedDeviceLabel string `json:"assignedDeviceLabel"`
+	WhatsAppNumber      string `json:"whatsappNumber"`
+	RunToken            string `json:"runToken"`
 }
 
 func (h *CampaignHandler) requestToDTO(req campaignRequest, existing *services.CloudCampaignDTO) (services.CloudCampaignDTO, error) {
@@ -158,6 +165,7 @@ func (h *CampaignHandler) requestToDTO(req campaignRequest, existing *services.C
 	// Handle contact results - support both array and map formats
 	if req.ContactResultsMap != nil && len(req.ContactResultsMap) > 0 {
 		// Use map format (new)
+		dto.StoredResults = nil
 		dto.ContactResultsMap = make(map[string][]services.CampaignContactResult)
 		for contactID, results := range req.ContactResultsMap {
 			// Enhanced validation for contact ID format
@@ -188,8 +196,10 @@ func (h *CampaignHandler) requestToDTO(req campaignRequest, existing *services.C
 					}
 				}
 			}
+			// Stored as they came: a map has no order, and two rows of a CSV campaign can have the same recipient.
 			dto.ContactResults = arrayResults
-			dto.ContactResultsMap = convertArrayToMapForHandler(arrayResults)
+			dto.ContactResultsMap = nil
+			dto.StoredResults = nil
 		case map[string]interface{}:
 			// Map format - frontend incorrectly put map data in contactResults field
 			var mapResults map[string][]services.CampaignContactResult
@@ -205,6 +215,7 @@ func (h *CampaignHandler) requestToDTO(req campaignRequest, existing *services.C
 							return dto, fmt.Errorf("malformed contact ID detected in contactResults (likely JSON parsing issue): %s", contactID)
 						}
 					}
+					dto.StoredResults = nil
 					dto.ContactResultsMap = mapResults
 					dto.ContactResults = convertMapToArrayForHandler(mapResults)
 				}
@@ -306,11 +317,31 @@ func normalizeCampaignDelay(value int) int {
 	return value
 }
 
-// User-based methods (optimized for extension use)
+func (h *CampaignHandler) queryDevice(c *gin.Context) (string, bool) {
+	raw, present := c.GetQuery("deviceId")
+	if !present {
+		return "", true
+	}
+	id := strings.TrimSpace(raw)
+	if id == "" || len(id) > 64 {
+		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+		return "", false
+	}
+	return id, true
+}
 
 func (h *CampaignHandler) ListByUser(c *gin.Context) {
 	user := h.mustUser(c)
 	if user == nil {
+		return
+	}
+
+	deviceID, ok := h.queryDevice(c)
+	if !ok {
+		return
+	}
+	if deviceID != "" {
+		h.listForDevice(c, user)
 		return
 	}
 
@@ -332,6 +363,20 @@ func (h *CampaignHandler) GetByUser(c *gin.Context) {
 	campaignID := strings.TrimSpace(c.Param("campaignId"))
 	if campaignID == "" {
 		response.BadRequestError(c, h.t(c, "error.validation.required"))
+		return
+	}
+
+	deviceID, ok := h.queryDevice(c)
+	if !ok {
+		return
+	}
+	if deviceID != "" {
+		campaign, err := h.campaigns.GetForDevice(c.Request.Context(), user, campaignID)
+		if err != nil {
+			h.campaignFailure(c, err)
+			return
+		}
+		response.Success(c, campaign)
 		return
 	}
 
@@ -361,6 +406,11 @@ func (h *CampaignHandler) CreateByUser(c *gin.Context) {
 		return
 	}
 
+	if req.AssignedDeviceID != "" {
+		h.createForDevice(c, user, req)
+		return
+	}
+
 	dto, err := h.requestToDTO(req, nil)
 	if err != nil {
 		response.BadRequestError(c, fmt.Sprintf("Validation failed: %s", err.Error()))
@@ -379,12 +429,8 @@ func (h *CampaignHandler) CreateByUser(c *gin.Context) {
 	dto.Source = "api"
 
 	created, err := h.campaigns.CreateByUser(c.Request.Context(), user, dto)
-	if errors.Is(err, services.ErrCampaignIDUsed) {
-		response.Error(c, http.StatusConflict, http.StatusConflict, "The campaign ID is already used")
-		return
-	}
 	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.campaignFailure(c, err)
 		return
 	}
 
@@ -403,8 +449,20 @@ func (h *CampaignHandler) UpdateByUser(c *gin.Context) {
 		return
 	}
 
+	var sender struct {
+		DeviceID *string `json:"deviceId"`
+		Version  *uint   `json:"expectedControlVersion"`
+	}
+	if err := c.ShouldBindBodyWithJSON(&sender); err != nil {
+		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+		return
+	}
+	if sender.DeviceID != nil || sender.Version != nil {
+		h.reschedule(c)
+		return
+	}
 	var req campaignRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
+	if err := c.ShouldBindBodyWithJSON(&req); err != nil {
 		response.BadRequestError(c, h.t(c, "error.validation.failed"))
 		return
 	}
@@ -439,7 +497,7 @@ func (h *CampaignHandler) UpdateByUser(c *gin.Context) {
 
 	updated, err := h.campaigns.UpdateByUser(c.Request.Context(), user, campaignID, dto)
 	if err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+		h.campaignFailure(c, err)
 		return
 	}
 
@@ -463,8 +521,24 @@ func (h *CampaignHandler) DeleteByUser(c *gin.Context) {
 		return
 	}
 
-	if err := h.campaigns.DeleteByUser(c.Request.Context(), user, campaignID); err != nil {
-		response.InternalServerError(c, h.t(c, "error.internal"), err)
+	ownOnly, err := h.ownOnly(c, user)
+	if err != nil {
+		h.campaignFailure(c, err)
+		return
+	}
+	deviceID, ok := h.queryDevice(c)
+	if !ok {
+		return
+	}
+	query, err := url.ParseQuery(c.Request.URL.RawQuery)
+	values, unstartedOnly := query["unstartedOnly"]
+	if err != nil || unstartedOnly && (deviceID == "" || len(values) != 1 || values[0] != "true") {
+		response.BadRequestError(c, h.t(c, "error.validation.failed"))
+		return
+	}
+	device := services.CampaignDevice{ID: deviceID, OwnOnly: ownOnly}
+	if err := h.campaigns.DeleteByUser(c.Request.Context(), user, campaignID, device, unstartedOnly); err != nil {
+		h.campaignFailure(c, err)
 		return
 	}
 

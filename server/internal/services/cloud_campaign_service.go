@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"gorm.io/datatypes"
 	"gorm.io/gorm"
@@ -16,11 +19,11 @@ import (
 )
 
 type CampaignMediaItem struct {
-	ID      FlexibleID       `json:"id"`
-	Type    string           `json:"type"`
-	Name    string           `json:"name"`
-	Data    string           `json:"data"`
-	Caption FlexibleCaption  `json:"caption"`
+	ID      FlexibleID      `json:"id"`
+	Type    string          `json:"type"`
+	Name    string          `json:"name"`
+	Data    string          `json:"data"`
+	Caption FlexibleCaption `json:"caption"`
 }
 
 // FlexibleID handles both string and number types for ID field
@@ -127,11 +130,21 @@ func (f FlexibleCaption) MarshalJSON() ([]byte, error) {
 // CampaignContactResult represents the result of sending a campaign message to a contact
 
 type CampaignContactResult struct {
-	ContactID  string     `json:"contactId"`
-	Status     string     `json:"status"`
-	Error      string     `json:"error,omitempty"`
-	SentAt     *time.Time `json:"sentAt,omitempty"`
-	MediaIndex *int       `json:"mediaIndex,omitempty"`
+	ResultIndex *int       `json:"resultIndex,omitempty"` // Original position in a partial report.
+	ContactID   string     `json:"contactId"`
+	Status      string     `json:"status"`
+	Error       string     `json:"error,omitempty"`
+	SentAt      *time.Time `json:"sentAt,omitempty"`
+	MediaIndex  *int       `json:"mediaIndex,omitempty"`
+
+	MessageID    string `json:"messageId,omitempty"`
+	AckStatus    string `json:"ackStatus,omitempty"`
+	AckTimestamp *int64 `json:"ackTimestamp,omitempty"`
+	// Of a row of a CSV campaign. An empty object of placeholders is not the same as none.
+	Placeholders   json.RawMessage `json:"placeholders,omitempty"`
+	CsvMessageType string          `json:"csvMessageType,omitempty"`
+	MessageContent *string         `json:"messageContent,omitempty"`
+	Content        *string         `json:"content,omitempty"`
 }
 
 // New map format structure for contact results
@@ -146,29 +159,42 @@ type ContactResultsData struct {
 }
 
 type CloudCampaignDTO struct {
-	ID             string                  `json:"id"`
-	Name           string                  `json:"name"`
-	MessageID      *string                 `json:"messageId,omitempty"`
-	ContactIDs     []string                `json:"contactIds"`
-	Status         string                  `json:"status"`
-	ScheduledAt    *time.Time              `json:"scheduledAt,omitempty"`
-	CompletedAt    *time.Time              `json:"completedAt,omitempty"`
-	SuccessCount   int                     `json:"successCount"`
-	FailedCount    int                     `json:"failedCount"`
-	MessageContent string                  `json:"messageContent,omitempty"`
-	MessageMedia   []CampaignMediaItem     `json:"messageMedia,omitempty"`
-	MessageDelay   int                     `json:"messageDelay"`
-	FailureReason  string                  `json:"failureReason,omitempty"`
-	FailedAt       *time.Time              `json:"failedAt,omitempty"`
-	PausedAt       *time.Time              `json:"pausedAt,omitempty"`
-	ResumedAt      *time.Time              `json:"resumedAt,omitempty"`
-	ContactResults []CampaignContactResult `json:"contactResults,omitempty"`        // Legacy array format
+	ID                string                   `json:"id"`
+	Name              string                   `json:"name"`
+	MessageID         *string                  `json:"messageId,omitempty"`
+	ContactIDs        []string                 `json:"contactIds"`
+	Status            string                   `json:"status"`
+	ScheduledAt       *time.Time               `json:"scheduledAt,omitempty"`
+	CompletedAt       *time.Time               `json:"completedAt,omitempty"`
+	SuccessCount      int                      `json:"successCount"`
+	FailedCount       int                      `json:"failedCount"`
+	MessageContent    string                   `json:"messageContent,omitempty"`
+	MessageMedia      []CampaignMediaItem      `json:"messageMedia,omitempty"`
+	MessageDelay      int                      `json:"messageDelay"`
+	FailureReason     string                   `json:"failureReason,omitempty"`
+	FailedAt          *time.Time               `json:"failedAt,omitempty"`
+	PausedAt          *time.Time               `json:"pausedAt,omitempty"`
+	ResumedAt         *time.Time               `json:"resumedAt,omitempty"`
+	ContactResults    []CampaignContactResult  `json:"contactResults,omitempty"`    // Legacy array format
 	ContactResultsMap CampaignContactResultMap `json:"contactResultsMap,omitempty"` // New map format
-	UpdatedAt      time.Time               `json:"updatedAt"`
-	Version        uint                    `json:"version"`
-	Deleted        bool                    `json:"deleted"`
-	Source         string                  `json:"source"`
-	CreatedAt      time.Time               `json:"createdAt"`
+	UpdatedAt         time.Time                `json:"updatedAt"`
+	Version           uint                     `json:"version"`
+	Deleted           bool                     `json:"deleted"`
+	Source            string                   `json:"source"`
+	CreatedAt         time.Time                `json:"createdAt"`
+
+	// Campaign device fields (§4.6). Missing versions are zero.
+	WhatsAppNumber      string     `json:"whatsappNumber,omitempty"`
+	AssignedDeviceID    string     `json:"assignedDeviceId,omitempty"`
+	AssignedDeviceLabel string     `json:"assignedDeviceLabel,omitempty"`
+	ControlVersion      uint       `json:"controlVersion,omitempty"`
+	ProgressVersion     uint       `json:"progressVersion,omitempty"`
+	CancelRequestedAt   *time.Time `json:"cancelRequestedAt,omitempty"`
+	ForceCancelled      bool       `json:"forceCancelled,omitempty"`
+
+	// StoredResults are the results as the database has them. If they are set, they are stored instead of
+	// ContactResults and ContactResultsMap, which cannot tell in which of the two forms they came.
+	StoredResults datatypes.JSON `json:"-"`
 }
 
 type CloudCampaignUpsert = CloudCampaignDTO
@@ -177,44 +203,43 @@ type CloudCampaignUpsert = CloudCampaignDTO
 var ErrCampaignIDUsed = errors.New("campaign ID is already used")
 
 type CloudCampaignService interface {
-	Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudCampaignDTO, error)
 	// User-based methods
 	ListByUser(ctx context.Context, user *models.User) ([]CloudCampaignDTO, error)
 	GetByUser(ctx context.Context, user *models.User, externalID string) (*CloudCampaignDTO, error)
 	CreateByUser(ctx context.Context, user *models.User, dto CloudCampaignDTO) (*CloudCampaignDTO, error)
 	UpdateByUser(ctx context.Context, user *models.User, externalID string, dto CloudCampaignDTO) (*CloudCampaignDTO, error)
-	DeleteByUser(ctx context.Context, user *models.User, externalID string) error
+	DeleteByUser(ctx context.Context, user *models.User, externalID string, device CampaignDevice, unstartedOnly bool) error
 	PullByUser(ctx context.Context, user *models.User, since time.Time) ([]CloudCampaignDTO, error)
 	PushByUser(ctx context.Context, user *models.User, inputs []CloudCampaignUpsert) (map[string]string, error)
+
+	// For clients that know which device sends a campaign (campaign_devices.go)
+	ListForDevice(ctx context.Context, user *models.User, status string) ([]CloudCampaignDTO, time.Time, error)
+	GetForDevice(ctx context.Context, user *models.User, id string) (*CloudCampaignDTO, error)
+	CreateForDevice(ctx context.Context, user *models.User, dto CloudCampaignDTO, device CampaignDevice, number string, report CampaignRunReport) (*CampaignState, error)
+	Claim(ctx context.Context, user *models.User, id string, device CampaignDevice, token string, version uint) (*CampaignState, error)
+	Resume(ctx context.Context, user *models.User, id string, device CampaignDevice, token string, adopt bool, version uint) (*CampaignState, error)
+	Progress(ctx context.Context, user *models.User, id string, device CampaignDevice, report CampaignRunReport) (*CampaignState, error)
+	Release(ctx context.Context, user *models.User, id string, device CampaignDevice, release CampaignRelease) (*CampaignState, error)
+	Reschedule(ctx context.Context, user *models.User, id string, device CampaignDevice, version uint, at time.Time, adopt bool) (*CampaignState, error)
+	Transfer(ctx context.Context, user *models.User, id string, device CampaignDevice, version uint) (*CampaignState, error)
+	Cancel(ctx context.Context, user *models.User, id string, device CampaignDevice, version uint, adopt bool) (*CampaignState, error)
+	RequestCancel(ctx context.Context, user *models.User, id string, force bool, version uint) (*CampaignState, error)
 }
 
 type cloudCampaignService struct {
 	repo repositories.CloudCampaignRepository
+	now  func() time.Time
 }
 
 func NewCloudCampaignService(repo repositories.CloudCampaignRepository) CloudCampaignService {
-	return &cloudCampaignService{repo: repo}
-}
-
-func (s *cloudCampaignService) Pull(ctx context.Context, tenant *models.Tenant, since time.Time) ([]CloudCampaignDTO, error) {
-	records, err := s.repo.ListSince(ctx, tenant.ID, since)
-	if err != nil {
-		return nil, fmt.Errorf("failed to list campaigns since %v: %w", since, err)
-	}
-
-	dtos := make([]CloudCampaignDTO, 0, len(records))
-	for i := range records {
-		dto := s.modelToDTO(&records[i])
-		dtos = append(dtos, dto)
-	}
-	return dtos, nil
+	return &cloudCampaignService{repo: repo, now: time.Now}
 }
 
 func (s *cloudCampaignService) modelToDTO(campaign *models.CloudCampaign) CloudCampaignDTO {
 	// Decode contact results using flexible format support
 	arrayResults, mapResults := decodeContactResultsFlexible(campaign.ContactResults)
 
-	return CloudCampaignDTO{
+	dto := CloudCampaignDTO{
 		ID:                campaign.CampaignID,
 		Name:              campaign.Name,
 		MessageID:         campaign.MessageID,
@@ -231,13 +256,25 @@ func (s *cloudCampaignService) modelToDTO(campaign *models.CloudCampaign) CloudC
 		FailedAt:          campaign.FailedAt,
 		PausedAt:          campaign.PausedAt,
 		ResumedAt:         campaign.ResumedAt,
-		ContactResults:    arrayResults,    // Legacy array format
-		ContactResultsMap: mapResults,     // New map format
+		ContactResults:    arrayResults, // Legacy array format
+		ContactResultsMap: mapResults,   // New map format
 		UpdatedAt:         campaign.DataUpdatedAt,
 		Version:           campaign.Version,
 		Deleted:           campaign.IsDeleted,
 		Source:            campaign.Source,
+		CreatedAt:         campaign.CreatedAt,
+		StoredResults:     campaign.ContactResults,
 	}
+	dto.WhatsAppNumber = campaign.WhatsAppNumber
+	if campaign.AssignedDeviceID != "" {
+		dto.AssignedDeviceID = campaign.AssignedDeviceID
+		dto.AssignedDeviceLabel = campaign.AssignedDeviceLabel
+		dto.ControlVersion = campaign.ControlVersion
+		dto.ProgressVersion = campaign.ProgressVersion
+		dto.CancelRequestedAt = campaign.CancelRequestedAt
+		dto.ForceCancelled = campaign.ForceCancelled
+	}
+	return dto
 }
 
 // Encode contact results with support for both array and map formats
@@ -251,7 +288,20 @@ func encodeContactResults(arrayResults []CampaignContactResult, mapResults Campa
 	return json.Marshal(arrayResults)
 }
 
-func (s *cloudCampaignService) dtoToModel(dto CloudCampaignDTO, tenantID, userID uint) (*models.CloudCampaign, error) {
+func (s *cloudCampaignService) dtoToModel(dto CloudCampaignDTO, user *models.User) (*models.CloudCampaign, error) {
+	if utf8.RuneCountInString(dto.Name) > 255 {
+		return nil, campaignInput("name has at most 255 characters")
+	}
+	if err := checkCampaignDates(dto.ScheduledAt, dto.CompletedAt, dto.FailedAt, dto.PausedAt, dto.ResumedAt); err != nil {
+		return nil, err
+	}
+	for _, date := range []time.Time{dto.CreatedAt, dto.UpdatedAt} {
+		if !date.IsZero() {
+			if err := checkCampaignDates(&date); err != nil {
+				return nil, err
+			}
+		}
+	}
 	contactIDsJSON, err := json.Marshal(dto.ContactIDs)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal contact ids: %w", err)
@@ -262,11 +312,16 @@ func (s *cloudCampaignService) dtoToModel(dto CloudCampaignDTO, tenantID, userID
 		return nil, fmt.Errorf("failed to marshal message media: %w", err)
 	}
 
-	resultsJSON, err := encodeContactResults(dto.ContactResults, dto.ContactResultsMap)
-	if err != nil {
-		return nil, fmt.Errorf("failed to marshal contact results: %w", err)
+	resultsJSON := dto.StoredResults
+	if resultsJSON == nil {
+		if resultsJSON, err = encodeContactResults(dto.ContactResults, dto.ContactResultsMap); err != nil {
+			return nil, fmt.Errorf("failed to marshal contact results: %w", err)
+		}
 	}
 
+	if len(resultsJSON) > maxCampaignResultsBytes {
+		return nil, ErrCampaignResults
+	}
 	updatedAt := dto.UpdatedAt
 	if updatedAt.IsZero() {
 		updatedAt = time.Now().UTC()
@@ -280,8 +335,9 @@ func (s *cloudCampaignService) dtoToModel(dto CloudCampaignDTO, tenantID, userID
 	delay := defaultMessageDelay(dto.MessageDelay)
 
 	record := &models.CloudCampaign{
-		TenantID:       tenantID,
-		UserID:         userID,
+		BaseModel:      models.BaseModel{CreatedAt: dto.CreatedAt},
+		TenantID:       user.TenantID,
+		UserID:         user.ID,
 		CampaignID:     dto.ID,
 		Name:           dto.Name,
 		MessageID:      dto.MessageID,
@@ -298,11 +354,14 @@ func (s *cloudCampaignService) dtoToModel(dto CloudCampaignDTO, tenantID, userID
 		FailedAt:       dto.FailedAt,
 		PausedAt:       dto.PausedAt,
 		ResumedAt:      dto.ResumedAt,
-		ContactResults: datatypes.JSON(resultsJSON),
+		ContactResults: resultsJSON,
 		Version:        version,
 		DataUpdatedAt:  updatedAt,
 		Source:         dto.Source,
 		IsDeleted:      dto.Deleted,
+	}
+	if repositories.HasWhatsAppNumber(user) {
+		record.WhatsAppNumber = user.ExternalID
 	}
 
 	return record, nil
@@ -366,8 +425,8 @@ func decodeContactResultsFlexible(data datatypes.JSON) ([]CampaignContactResult,
 // Convert map format to array format (flatten all results)
 func convertMapToArray(mapFormat CampaignContactResultMap) []CampaignContactResult {
 	var resultArray []CampaignContactResult
-	for contactID, results := range mapFormat {
-		for _, result := range results {
+	for _, contactID := range slices.Sorted(maps.Keys(mapFormat)) {
+		for _, result := range mapFormat[contactID] {
 			result.ContactID = contactID // Ensure ContactID is set
 			resultArray = append(resultArray, result)
 		}
@@ -400,13 +459,16 @@ func defaultMessageDelay(value int) int {
 // User-based methods implementation
 
 func (s *cloudCampaignService) ListByUser(ctx context.Context, user *models.User) ([]CloudCampaignDTO, error) {
-	campaigns, err := s.repo.FindByUserID(ctx, user.ID)
+	campaigns, err := s.repo.FindByUserID(ctx, user.TenantID, user.ID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list campaigns by user: %w", err)
 	}
 
 	dtos := make([]CloudCampaignDTO, 0, len(campaigns))
 	for _, campaign := range campaigns {
+		if !legacyNumber(campaign, user) {
+			continue
+		}
 		dto := s.modelToDTO(campaign)
 		dtos = append(dtos, dto)
 	}
@@ -414,7 +476,7 @@ func (s *cloudCampaignService) ListByUser(ctx context.Context, user *models.User
 }
 
 func (s *cloudCampaignService) GetByUser(ctx context.Context, user *models.User, externalID string) (*CloudCampaignDTO, error) {
-	campaign, err := s.repo.FindByUserIDAndExternalID(ctx, user.ID, externalID)
+	campaign, err := s.repo.FindByUserIDAndExternalID(ctx, user.TenantID, user.ID, externalID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -422,12 +484,18 @@ func (s *cloudCampaignService) GetByUser(ctx context.Context, user *models.User,
 		return nil, fmt.Errorf("failed to get campaign by user: %w", err)
 	}
 
+	if !legacyNumber(campaign, user) {
+		return nil, nil
+	}
 	dto := s.modelToDTO(campaign)
 	return &dto, nil
 }
 
 func (s *cloudCampaignService) CreateByUser(ctx context.Context, user *models.User, dto CloudCampaignDTO) (*CloudCampaignDTO, error) {
-	record, err := s.dtoToModel(dto, user.TenantID, user.ID)
+	if !repositories.HasWhatsAppNumber(user) {
+		return nil, notAssignedDevice()
+	}
+	record, err := s.dtoToModel(dto, user)
 	if err != nil {
 		return nil, err
 	}
@@ -435,6 +503,9 @@ func (s *cloudCampaignService) CreateByUser(ctx context.Context, user *models.Us
 	existing, err := s.repo.FindByExternalID(ctx, user.TenantID, user.ID, record.CampaignID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, fmt.Errorf("failed to find campaign by user: %w", err)
+	}
+	if existing != nil && !legacyNumber(existing, user) {
+		return nil, ErrCampaignIDUsed
 	}
 	if existing != nil && existing.IsDeleted {
 		deleted := s.modelToDTO(existing)
@@ -453,7 +524,10 @@ func (s *cloudCampaignService) CreateByUser(ctx context.Context, user *models.Us
 }
 
 func (s *cloudCampaignService) UpdateByUser(ctx context.Context, user *models.User, externalID string, dto CloudCampaignDTO) (*CloudCampaignDTO, error) {
-	existing, err := s.repo.FindByUserIDAndExternalID(ctx, user.ID, externalID)
+	if !repositories.HasWhatsAppNumber(user) {
+		return nil, notAssignedDevice()
+	}
+	existing, err := s.repo.FindByUserIDAndExternalID(ctx, user.TenantID, user.ID, externalID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, nil
@@ -461,15 +535,37 @@ func (s *cloudCampaignService) UpdateByUser(ctx context.Context, user *models.Us
 		return nil, fmt.Errorf("failed to find campaign by user: %w", err)
 	}
 
-	updated, err := s.dtoToModel(dto, user.TenantID, user.ID)
+	if !legacyNumber(existing, user) {
+		return nil, nil
+	}
+	if existing.AssignedDeviceID != "" {
+		refusal := campaignChanged()
+		refusal.State = s.state(existing, "")
+		return nil, refusal
+	}
+	updated, err := s.dtoToModel(dto, user)
 	if err != nil {
 		return nil, err
 	}
 	updated.ID = existing.ID
+	updated.CreatedAt = existing.CreatedAt
 
 	if err := s.repo.Update(ctx, updated); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
+			// Deleted meanwhile, or it has a device, which changes it by other requests.
+			latest, err := s.repo.FindByUserIDAndExternalID(ctx, user.TenantID, user.ID, externalID)
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, fmt.Errorf("failed to find campaign by user: %w", err)
+			}
+			if !legacyNumber(latest, user) {
+				return nil, nil
+			}
+			refusal := campaignChanged()
+			refusal.State = s.state(latest, "")
+			return nil, refusal
 		}
 		return nil, fmt.Errorf("failed to update campaign by user: %w", err)
 	}
@@ -478,32 +574,17 @@ func (s *cloudCampaignService) UpdateByUser(ctx context.Context, user *models.Us
 	return &dtoOut, nil
 }
 
-func (s *cloudCampaignService) DeleteByUser(ctx context.Context, user *models.User, externalID string) error {
-	existing, err := s.repo.FindByUserIDAndExternalID(ctx, user.ID, externalID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil
-		}
-		return fmt.Errorf("failed to find campaign by user: %w", err)
-	}
-
-	existing.IsDeleted = true
-	existing.DataUpdatedAt = time.Now().UTC()
-
-	if err := s.repo.Update(ctx, existing); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
-		return fmt.Errorf("failed to delete campaign by user: %w", err)
-	}
-	return nil
-}
-
 func (s *cloudCampaignService) PullByUser(ctx context.Context, user *models.User, since time.Time) ([]CloudCampaignDTO, error) {
-	records, err := s.repo.ListSinceByUserID(ctx, user.ID, since)
+	records, err := s.repo.ListSinceByUserID(ctx, user.TenantID, user.ID, since)
 	if err != nil {
 		return nil, fmt.Errorf("failed to pull campaigns by user since %v: %w", since, err)
 	}
 
 	dtos := make([]CloudCampaignDTO, 0, len(records))
 	for i := range records {
+		if !legacyNumber(&records[i], user) {
+			continue
+		}
 		dto := s.modelToDTO(&records[i])
 		dtos = append(dtos, dto)
 	}
@@ -511,10 +592,13 @@ func (s *cloudCampaignService) PullByUser(ctx context.Context, user *models.User
 }
 
 func (s *cloudCampaignService) PushByUser(ctx context.Context, user *models.User, inputs []CloudCampaignUpsert) (map[string]string, error) {
+	if !repositories.HasWhatsAppNumber(user) {
+		return nil, notAssignedDevice()
+	}
 	results := make(map[string]string)
 
 	for _, upsert := range inputs {
-		record, err := s.dtoToModel(upsert, user.TenantID, user.ID)
+		record, err := s.dtoToModel(upsert, user)
 		if err != nil {
 			results[upsert.ID] = fmt.Sprintf("invalid payload: %v", err)
 			continue
@@ -532,9 +616,14 @@ func (s *cloudCampaignService) PushByUser(ctx context.Context, user *models.User
 			results[upsert.ID] = fmt.Sprintf("upsert failed: %v", err)
 			continue
 		}
-		if saved.IsDeleted {
+		switch {
+		case !legacyNumber(saved, user):
+			results[upsert.ID] = "conflict"
+		case saved.IsDeleted:
 			results[upsert.ID] = "deleted"
-		} else {
+		case saved.AssignedDeviceID != "":
+			results[upsert.ID] = "unchanged"
+		default:
 			results[upsert.ID] = "ok"
 		}
 	}

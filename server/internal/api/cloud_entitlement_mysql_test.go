@@ -24,9 +24,8 @@ import (
 	"github.com/wa-plus/wa-plus-extension/server/internal/services"
 )
 
-// Reading or writing cloud data needs the cloud_sync entitlement on every route that reaches it,
-// not only on the sync routes. Deleting stays open after a plan ends.
-func TestCloudDataEntitlementMySQL(t *testing.T) {
+func cloudRouteFixture(t *testing.T) (*gorm.DB, *gin.Engine, *services.AuthService, services.BillingService) {
+	t.Helper()
 	socket := os.Getenv("WAPRO_TEST_MYSQL_SOCKET")
 	if socket == "" {
 		t.Skip("requires disposable WAPRO_TEST_MYSQL_SOCKET")
@@ -54,7 +53,7 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 		}
 	})
 	db := open(name)
-	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.Plan{}, &models.Subscription{}, &models.CloudKnowledgeEntry{}, &models.CloudCallLog{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
+	if err := db.AutoMigrate(&models.SeatInvitation{}, &models.User{}, &models.Tenant{}, &models.Plan{}, &models.Subscription{}, &models.CloudCampaign{}, &models.CloudKnowledgeEntry{}, &models.CloudCallLog{}, &models.UsagePeriod{}, &models.UsageLedger{}, &models.BillingEvent{}); err != nil {
 		t.Fatal(err)
 	}
 	cfg := &config.Config{}
@@ -70,9 +69,17 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 	auth.SetIdentityRepository(repositories.NewAuthIdentityRepository(db))
 	gin.SetMode(gin.TestMode)
 	router := NewRouter(Dependencies{Database: db, AuthService: auth, BillingService: billing, Config: cfg, Translator: i18n.NewManager("en"),
+		CloudCampaigns: services.NewCloudCampaignService(repositories.NewCloudCampaignRepository(db)),
 		CloudCallLogs:  services.NewCloudCallLogService(repositories.NewCloudCallLogRepository(db)),
 		CloudKnowledge: services.NewCloudKnowledgeService(repositories.NewCloudKnowledgeRepository(db)),
 		Logger:         applog.Initialize(applog.Config{Level: "ERROR"})})
+	return db, router, auth, billing
+}
+
+// Reading or writing cloud data needs the cloud_sync entitlement on every route that reaches it,
+// not only on the sync routes. Deleting stays open after a plan ends.
+func TestCloudDataEntitlementMySQL(t *testing.T) {
+	db, router, auth, billing := cloudRouteFixture(t)
 	create := func(v any) {
 		t.Helper()
 		if err := db.Create(v).Error; err != nil {
@@ -124,6 +131,8 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 	others := []string{"auth", "billing", "desktop-updates", "integrations", "upload", "wapro", "webhooks", "ws"}
 	// These groups under /api/user/ have a plan rule of their own.
 	ownRule := []string{"ai", "plugins"}
+	// The device that is responsible for a campaign can finish or cancel it on every plan (TestCampaignRoutesMySQL).
+	ownCampaign := []string{"claim", "resume", "progress", "release", "cancel"}
 	checked := map[string]bool{}
 	for _, route := range router.Routes() {
 		path, isAPI := strings.CutPrefix(route.Path, "/api/")
@@ -138,7 +147,8 @@ func TestCloudDataEntitlementMySQL(t *testing.T) {
 			}
 			continue
 		}
-		if (isUser && slices.Contains(ownRule, group)) || path == "sync/public-config" || path == "actions/defaults" {
+		if (isUser && slices.Contains(ownRule, group)) || path == "sync/public-config" || path == "actions/defaults" ||
+			(route.Method == http.MethodPost && strings.HasPrefix(path, "campaigns/:campaignId/") && slices.Contains(ownCampaign, strings.TrimPrefix(path, "campaigns/:campaignId/"))) {
 			continue
 		}
 		if route.Method == http.MethodDelete {

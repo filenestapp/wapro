@@ -3,6 +3,7 @@ package repositories
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 	"gorm.io/gorm"
@@ -11,7 +12,7 @@ import (
 type AdminCampaignRepository interface {
 	ListCampaigns(ctx context.Context, page, pageSize int, search, tenantID, status, userID string) ([]models.CloudCampaign, int64, error)
 	GetCampaign(ctx context.Context, id string) (*models.CloudCampaign, error)
-	DeleteCampaign(ctx context.Context, id string) error
+	DeleteCampaign(ctx context.Context, id string, tenantID, userID uint) error
 }
 
 type adminCampaignRepository struct {
@@ -48,9 +49,7 @@ func (r *adminCampaignRepository) ListCampaigns(ctx context.Context, page, pageS
 	}
 
 	var pageRows []models.CloudCampaign
-	if err := r.db.WithContext(ctx).
-		Model(&models.CloudCampaign{}).
-		Where("id IN ?", ids).
+	if err := query.Session(&gorm.Session{}).Where("cloud_campaigns.id IN ?", ids).
 		Find(&pageRows).Error; err != nil {
 		return nil, 0, err
 	}
@@ -77,8 +76,15 @@ func (r *adminCampaignRepository) GetCampaign(ctx context.Context, id string) (*
 	return &campaign, nil
 }
 
-func (r *adminCampaignRepository) DeleteCampaign(ctx context.Context, id string) error {
-	return deleteSyncedRecord(r.db.WithContext(ctx).Model(&models.CloudCampaign{}), id)
+func (r *adminCampaignRepository) DeleteCampaign(ctx context.Context, id string, tenantID, userID uint) error {
+	return r.db.WithContext(ctx).Model(&models.CloudCampaign{}).
+		Where("id = ? AND tenant_id = ? AND user_id = ? AND is_deleted = ?", id, tenantID, userID, false).
+		Updates(map[string]any{
+			"is_deleted":      true,
+			"data_updated_at": time.Now().UTC().Truncate(time.Millisecond),
+			"control_version": gorm.Expr("control_version + 1"),
+			"version":         gorm.Expr("IF(assigned_device_id = '', version + 1, version)"),
+		}).Error
 }
 
 func (r *adminCampaignRepository) applyListFilters(query *gorm.DB, search, tenantID, status, userID string) *gorm.DB {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/wa-plus/wa-plus-extension/server/internal/models"
 )
@@ -14,15 +15,19 @@ type CloudCampaignRepository interface {
 	// FindByExternalID also finds a deleted record of the user.
 	FindByExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error)
 	Create(ctx context.Context, campaign *models.CloudCampaign) error
-	// Update changes nothing in a deleted record, and answers gorm.ErrRecordNotFound for it.
+	// Update is for older clients. It changes nothing in a deleted record or in one that has a device, and answers
+	// gorm.ErrRecordNotFound for them.
 	Update(ctx context.Context, campaign *models.CloudCampaign) error
 	Upsert(ctx context.Context, campaign *models.CloudCampaign) (*models.CloudCampaign, error)
-	ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCampaign, error)
 
-	// User-based methods (no tenant dependency)
-	FindByUserID(ctx context.Context, userID uint) ([]*models.CloudCampaign, error)
-	FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudCampaign, error)
-	ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudCampaign, error)
+	// Campaigns of a workspace seat
+	FindByUserID(ctx context.Context, tenantID, userID uint) ([]*models.CloudCampaign, error)
+	// ListByNumber leaves out the results of the recipients.
+	ListByNumber(ctx context.Context, tenantID, userID uint, number, status string) ([]*models.CloudCampaign, error)
+	FindByUserIDAndExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error)
+	// Change locks the record of the user, also a deleted one, and stores what `change` did to it if that returns true.
+	Change(ctx context.Context, tenantID, userID uint, externalID string, change func(*models.CloudCampaign) bool) (*models.CloudCampaign, error)
+	ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudCampaign, error)
 }
 
 type cloudCampaignRepository struct {
@@ -104,8 +109,9 @@ func (r *cloudCampaignRepository) Update(ctx context.Context, campaign *models.C
 	updates["source"] = campaign.Source
 	updates["is_deleted"] = campaign.IsDeleted
 
-	// The campaign can be deleted between reading and writing it.
-	live := r.db.WithContext(ctx).Model(&models.CloudCampaign{}).Where("id = ? AND is_deleted = ?", campaign.ID, false).Session(&gorm.Session{})
+	// The campaign can be deleted, or get a device, between reading and writing it.
+	live := r.db.WithContext(ctx).Model(&models.CloudCampaign{}).
+		Where("tenant_id = ? AND user_id = ? AND id = ? AND is_deleted = ? AND assigned_device_id = ?", campaign.TenantID, campaign.UserID, campaign.ID, false, "").Session(&gorm.Session{})
 	result := live.Updates(updates)
 	if result.Error != nil || result.RowsAffected > 0 {
 		return result.Error
@@ -126,7 +132,8 @@ func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.C
 
 	if existing != nil {
 		// A device that has not seen the deletion yet must not bring the campaign back: it would be sent.
-		if existing.IsDeleted {
+		// And only its device changes a campaign that has one, by the routes for that.
+		if existing.IsDeleted || existing.AssignedDeviceID != "" || (existing.WhatsAppNumber != "" && existing.WhatsAppNumber != campaign.WhatsAppNumber) {
 			return existing, nil
 		}
 		existing.Name = campaign.Name
@@ -166,24 +173,10 @@ func (r *cloudCampaignRepository) Upsert(ctx context.Context, campaign *models.C
 	return campaign, nil
 }
 
-func (r *cloudCampaignRepository) ListSince(ctx context.Context, tenantID uint, since time.Time) ([]models.CloudCampaign, error) {
-	query := r.db.WithContext(ctx).
-		Where("tenant_id = ? AND data_updated_at > ?", tenantID, since).
-		Order("data_updated_at ASC")
-
-	var campaigns []models.CloudCampaign
-	if err := query.Find(&campaigns).Error; err != nil {
-		return nil, err
-	}
-	return campaigns, nil
-}
-
-// User-based methods implementation
-
-func (r *cloudCampaignRepository) FindByUserID(ctx context.Context, userID uint) ([]*models.CloudCampaign, error) {
+func (r *cloudCampaignRepository) FindByUserID(ctx context.Context, tenantID, userID uint) ([]*models.CloudCampaign, error) {
 	var campaigns []*models.CloudCampaign
 	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND is_deleted = ?", userID, false).
+		Where("tenant_id = ? AND user_id = ? AND is_deleted = ?", tenantID, userID, false).
 		Order("data_updated_at DESC")
 
 	if err := query.Find(&campaigns).Error; err != nil {
@@ -192,19 +185,60 @@ func (r *cloudCampaignRepository) FindByUserID(ctx context.Context, userID uint)
 	return campaigns, nil
 }
 
-func (r *cloudCampaignRepository) FindByUserIDAndExternalID(ctx context.Context, userID uint, externalID string) (*models.CloudCampaign, error) {
+func (r *cloudCampaignRepository) ListByNumber(ctx context.Context, tenantID, userID uint, number, status string) ([]*models.CloudCampaign, error) {
+	query := r.db.WithContext(ctx).Omit("contact_results").
+		Where("tenant_id = ? AND user_id = ? AND is_deleted = ?", tenantID, userID, false).
+		Where("whatsapp_number = ?", number)
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	var campaigns []*models.CloudCampaign
+	if err := query.Order("created_at DESC, id DESC").Find(&campaigns).Error; err != nil {
+		return nil, err
+	}
+	return campaigns, nil
+}
+
+// Device operations track control and progress separately from the legacy sync version.
+var controlColumns = []string{
+	"updated_at", "data_updated_at", "status", "scheduled_at", "completed_at", "failed_at", "paused_at", "resumed_at",
+	"failure_reason", "contact_results", "success_count", "failed_count", "is_deleted", "whatsapp_number",
+	"assigned_device_id", "assigned_device_label", "active_run_token", "cancel_requested_at", "force_cancelled",
+	"control_version", "progress_version",
+}
+
+func (r *cloudCampaignRepository) Change(ctx context.Context, tenantID, userID uint, externalID string, change func(*models.CloudCampaign) bool) (*models.CloudCampaign, error) {
+	var campaign models.CloudCampaign
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("tenant_id = ? AND user_id = ? AND campaign_id = ?", tenantID, userID, externalID).Take(&campaign).Error; err != nil {
+			return err
+		}
+		if !change(&campaign) {
+			return nil
+		}
+		campaign.DataUpdatedAt = time.Now().UTC()
+		return tx.Model(&campaign).Where("tenant_id = ? AND user_id = ?", tenantID, userID).Select(controlColumns).Updates(&campaign).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &campaign, nil
+}
+
+func (r *cloudCampaignRepository) FindByUserIDAndExternalID(ctx context.Context, tenantID, userID uint, externalID string) (*models.CloudCampaign, error) {
 	var campaign models.CloudCampaign
 	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND campaign_id = ? AND is_deleted = ?", userID, externalID, false).
+		Where("tenant_id = ? AND user_id = ? AND campaign_id = ? AND is_deleted = ?", tenantID, userID, externalID, false).
 		First(&campaign).Error; err != nil {
 		return nil, err
 	}
 	return &campaign, nil
 }
 
-func (r *cloudCampaignRepository) ListSinceByUserID(ctx context.Context, userID uint, since time.Time) ([]models.CloudCampaign, error) {
+func (r *cloudCampaignRepository) ListSinceByUserID(ctx context.Context, tenantID, userID uint, since time.Time) ([]models.CloudCampaign, error) {
 	query := r.db.WithContext(ctx).
-		Where("user_id = ? AND data_updated_at > ?", userID, since).
+		Where("tenant_id = ? AND user_id = ? AND data_updated_at > ?", tenantID, userID, since).
 		Order("data_updated_at ASC")
 
 	var campaigns []models.CloudCampaign
