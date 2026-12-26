@@ -1151,9 +1151,10 @@ export class WAProService extends Singleton<WAProService> {
       // if (span) {
       //   span.innerText = text;
       // }
+      // This box belongs to the open chat.
+      if (chatId && chatId !== await this.getActiveChatId().catch(() => null)) return null;
       const input = document.querySelector('footer div[contenteditable="true"]') as HTMLDivElement;
       if (input) {
-        if (!input) return null;
         input.focus();
         input.textContent = text;
         input.dispatchEvent(new InputEvent("input", { bubbles: true }));

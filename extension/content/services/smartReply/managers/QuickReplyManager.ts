@@ -4,6 +4,7 @@ import { toast } from '../../../utils/toastUtils';
 import { showLoadingOnButton, clearLoadingFromButton } from '../../../utils/buttonLoading';
 import { postMessageToWindow } from '../../../utils/utils';
 import { t } from '../../i18nService';
+import { confirmOpenChat } from '../../../utils/openChat';
 
 /**
  * Knowledge base entry interface
@@ -32,7 +33,7 @@ export async function applyQuickReplySelection(
     return;
   }
 
-  await waPro.setInputText(message, chatId);
+  if (await waPro.setInputText(message, chatId) === null) throw new Error('The text was not filled in');
 }
 
 /**
@@ -46,18 +47,16 @@ Handles:
 */
 export class QuickReplyManager extends Singleton<QuickReplyManager> {
   private waPro?: any;
-  private chatId: string = '';
 
   constructor() {
     super();
   }
 
   /**
-   * Initialize manager with chat context
+   * Initialize manager. Which chat is open it asks WhatsApp each time: the panel tells it later, or never.
    */
-  initialize(waPro: any, chatId: string): void {
+  initialize(waPro: any): void {
     this.waPro = waPro;
-    this.chatId = chatId;
   }
 
   /**
@@ -113,6 +112,10 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
         return;
       }
 
+      // The chat the user sees behind the list. A reply is only for this one.
+      const chatId = await confirmOpenChat(this.waPro);
+      if (!chatId) return;
+
       // Create popup overlay
       const overlay = this.createOverlay();
       const popup = this.createPopup();
@@ -142,7 +145,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
 
       // Function to render entries
       const renderEntries = (entries: KnowledgeEntry[]) => {
-        this.renderEntries(entriesContainer, entries, overlay, () => directReplyCheckbox.checked);
+        this.renderEntries(entriesContainer, entries, overlay, chatId, () => directReplyCheckbox.checked);
       };
 
       // Initial render
@@ -186,21 +189,13 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
   }
 
   /**
-   * Send quick reply message
-   *
-   * @param message - Message text to send
-   */
-  async sendQuickReply(message: string): Promise<void> {
-    return this.applyQuickReply(message, true);
-  }
-
-  /**
-   * Apply quick reply either by sending directly or by filling the compose box.
+   * Apply quick reply to the open chat, either by sending directly or by filling the compose box.
    *
    * @param message - Message text to apply
    * @param directReply - Whether to send immediately
+   * @param chosenIn - The chat in which the user chose it. Nothing happens if another one is open now.
    */
-  async applyQuickReply(message: string, directReply: boolean): Promise<void> {
+  async applyQuickReply(message: string, directReply: boolean, chosenIn?: string): Promise<void> {
     try {
       if (!this.waPro) {
         debugLogger.error('WAPro service not available');
@@ -208,7 +203,10 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
         return;
       }
 
-      await applyQuickReplySelection(this.waPro, this.chatId, message, directReply);
+      const chatId = await confirmOpenChat(this.waPro, chosenIn);
+      if (!chatId) return;
+
+      await applyQuickReplySelection(this.waPro, chatId, message, directReply);
 
     } catch (error) {
       debugLogger.error('Error sending quick reply:', error);
@@ -455,6 +453,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
     container: HTMLElement,
     entries: KnowledgeEntry[],
     overlay: HTMLElement,
+    chatId: string,
     shouldDirectReply: () => boolean,
   ): void {
     container.innerHTML = '';
@@ -512,7 +511,7 @@ export class QuickReplyManager extends Singleton<QuickReplyManager> {
 
       // Click handler to either fill input or send immediately based on the popup toggle.
       entryDiv.onclick = () => {
-        this.applyQuickReply(entry.answer, shouldDirectReply());
+        this.applyQuickReply(entry.answer, shouldDirectReply(), chatId);
         document.body.removeChild(overlay);
       };
 

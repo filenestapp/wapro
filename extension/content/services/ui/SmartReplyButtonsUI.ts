@@ -5,6 +5,7 @@ import { handleSmartReply } from '../../handle/handleSmaryReply';
 import { Singleton } from '../../utils/Singleton';
 import { CustomData, WAContact } from '../../../src/types/whatsapp';
 import { toast } from '../../utils/toastUtils';
+import { confirmOpenChat } from '../../utils/openChat';
 import { ensureWAProThemeInjected } from '../../utils/style';
 import { t as contentT } from '../i18nService';
 import { AIAssistantManager } from '../smartReply/managers/AIAssistantManager';
@@ -50,15 +51,19 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     return this.aiAssistantManager.isEnabled();
   }
 
-  // Toggle AI Assistant state for current chat
-  public async toggleAIAssistant(): Promise<boolean> {
+  /** Toggle AI Assistant state for current chat. Null: another chat is open now, nothing was changed. */
+  public async toggleAIAssistant(): Promise<boolean | null> {
     const currentState = this.getAIAssistantEnabled();
     const newState = !currentState;
+    const { chatId } = this;
+    const isOpen = () => this.isOpen(chatId);
+    if (!await isOpen()) return null;
 
     // If enabling AI Assistant, check if bot info is configured
     if (newState) {
       const botInfoValid = await this.aiAssistantManager.getBotInfo();
       if (!botInfoValid) {
+        if (!await isOpen()) return null;
         // Bot info is not configured, directly open settings drawer
         debugLogger.log('[AI Assistant] Bot info not configured, redirecting to settings');
 
@@ -74,7 +79,7 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     }
 
     // Toggle state in AIAssistantManager
-    return await this.aiAssistantManager.toggle();
+    return await this.aiAssistantManager.toggle(isOpen);
   }
 
   // Get AI Assistant bot info for AI context
@@ -89,6 +94,14 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
 
   public getCurrentChatId(): string {
     return this.chatId || '';
+  }
+
+  /** The buttons can still belong to the chat before: its data comes from the panel, later or never. Tells the user if so. */
+  private async isOpen(chatId: string): Promise<boolean> {
+    if (!await confirmOpenChat(this.waPro, chatId)) return false;
+    if (this.isCurrentChat(chatId)) return true;
+    toast.warning(contentT('chatJustChanged'));
+    return false;
   }
 
   public isCurrentChat(chatId?: string): boolean {
@@ -132,7 +145,7 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
     this.screenshotManager.initialize(waPro, chatId || '');
 
     // Initialize QuickReplyManager with context
-    this.quickReplyManager.initialize(waPro, chatId || '');
+    this.quickReplyManager.initialize(waPro);
 
     // Initialize PluginManager with context
     this.pluginManager.initialize(chatId || '');
@@ -364,7 +377,14 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   }
 
   private async handleAIAssistantToggle(checkbox: HTMLInputElement): Promise<void> {
+    // Until it is saved, the box shows what is saved.
+    const showSaved = () => this.setAIAssistantCheckboxState(checkbox, this.aiAssistantManager.isEnabled());
+    showSaved();
     const newState = await this.toggleAIAssistant();
+    if (newState === null) {
+      showSaved();
+      return;
+    }
 
     // Update checkbox state to match the result
     this.setAIAssistantCheckboxState(checkbox, newState);
@@ -390,6 +410,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
       toast.error(contentT('pleaseSelectChatFirst') || 'Please select a chat first');
       return;
     }
+    const { chatId } = this;
+    if (!await this.isOpen(chatId)) return;
 
     const botInfo = await this.aiAssistantManager.getBotInfo();
     const hasBotInfo = !!botInfo?.role?.trim() && !!botInfo?.workContent?.trim();
@@ -402,9 +424,11 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
       return;
     }
 
+    if (!await this.isOpen(chatId)) return;
+
     const draft = await MessageService.getInstance()
       .setWAPro(this.waPro)
-      .draftAIAssistantReplyForChat(this.chatId, this.customData);
+      .draftAIAssistantReplyForChat(chatId, this.customData);
 
     if (draft) {
       toast.success(contentT('aiAssistantDraftFilled') || 'AI reply filled in input box');

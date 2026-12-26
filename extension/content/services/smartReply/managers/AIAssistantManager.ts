@@ -58,8 +58,10 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
 
   /**
    * Toggle AI Assistant state for current chat
+   *
+   * @param isOpen - Whether WhatsApp still shows this chat. If not, nothing changes and the answer is null.
    */
-  async toggle(): Promise<boolean> {
+  async toggle(isOpen: () => Promise<boolean>): Promise<boolean | null> {
     const currentState = this.isEnabled();
     const newState = !currentState;
 
@@ -69,9 +71,11 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
       if (!botInfoValid) {
         // Bot info is not configured, notify caller to open settings
         debugLogger.log('[AIAssistantManager] Bot info not configured, should open settings');
-        return false;
+        return await isOpen() ? false : null;
       }
     }
+
+    if (!await isOpen()) return null;
 
     // Update local state
     this.enabled = newState;
