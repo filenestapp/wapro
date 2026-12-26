@@ -99,6 +99,31 @@ it('a result that says nothing about the message leaves it unconfirmed', async (
   expect(await results()).toEqual(['SEND_UNCONFIRMED', 'SEND_UNCONFIRMED', 'ERROR_UNKNOWN', 'success', 'success'])
 })
 
+it('stores file errors as text and keeps uncertain file sends unconfirmed', async () => {
+  const sendFileMessage = vi.fn()
+    .mockRejectedValueOnce(new Error('Upload refused'))
+    .mockRejectedValueOnce('File too large')
+    .mockRejectedValueOnce({ code: 400 })
+    .mockResolvedValueOnce({ sendMsgResult: { messageSendResult: 'ERROR_NETWORK' } })
+    .mockResolvedValueOnce({ sendMsgResult: null })
+  ;(window as any).WPP = { chat: { sendFileMessage } }
+  const service = WAProService.getInstance()
+  page = (called, [id, file, caption]) => called === 'openChat' ? true : service.sendFileMessage(id, file, caption)
+  const campaign = await send({ messageContent: '', messageMedia: [{ name: 'a', type: 'image/png', data: 'data:image/png;base64,AA==' }] })
+  expect(campaign).toMatchObject({ status: 'completed', successCount: 0, failedCount: 5 })
+  expect(sendFileMessage).toHaveBeenCalledTimes(5)
+  expect(await results()).toEqual(['Upload refused', 'File too large', 'Unknown error', 'SEND_UNCONFIRMED', 'SEND_UNCONFIRMED'])
+})
+
+it('uses the fallback for empty send errors', async () => {
+  const sendTextMessage = vi.fn().mockRejectedValueOnce('').mockRejectedValueOnce(new Error())
+  ;(window as any).WPP = { chat: { sendTextMessage } }
+  const service = WAProService.getInstance()
+  for (const id of contacts.slice(0, 2)) {
+    expect(await service.sendMessage(id, 'Hello')).toEqual({ messageSendResult: 'Unknown error', ack: 0, id: '', t: 0 })
+  }
+})
+
 it('a message that the content script did not hand over has failed', async () => {
   page = () => false
   expect(await send({ contactIds: contacts.slice(0, 1) })).toMatchObject({ status: 'completed', failedCount: 1 })

@@ -32,6 +32,16 @@ const QUOTE_LOOKUP_MS = 10_000;
 
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
 
+function failedSend(error: unknown): messageSendResult {
+  const message = error instanceof Error ? error.message : error;
+  return {
+    messageSendResult: typeof message === 'string' && message ? message : 'Unknown error',
+    ack: 0,
+    id: '',
+    t: 0,
+  };
+}
+
 export class WAProService extends Singleton<WAProService> {
   private isWAReady: boolean = false;
   private eventsInitialized: boolean = false;
@@ -628,24 +638,14 @@ export class WAProService extends Singleton<WAProService> {
           };
         }
         debugLogger.error('Error sending message:', sendError);
-        return {
-          messageSendResult: sendError as string || 'Unknown error',
-          ack: 0,
-          id: '',
-          t: 0
-        };
+        return failedSend(sendError);
       }
 
       debugLogger.log('Message sent:', result);
       return this.buildMessageSendResult(result);
     } catch (error) {
       debugLogger.error('Error sending message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -744,12 +744,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending file message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -779,12 +774,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending catalog message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -814,12 +804,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending scheduled call message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -849,12 +834,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending charge message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -892,12 +872,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending event message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -926,12 +901,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending poll message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -960,12 +930,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending PIX key message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -995,12 +960,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending location message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -1030,12 +990,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending list message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -1064,12 +1019,7 @@ export class WAProService extends Singleton<WAProService> {
       }
     } catch (error: any) {
       debugLogger.error('Error sending VCard message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
@@ -1105,12 +1055,7 @@ export class WAProService extends Singleton<WAProService> {
       };
     } catch (error: any) {
       debugLogger.error('Error sending reaction:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
   }
 
