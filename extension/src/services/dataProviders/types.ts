@@ -44,6 +44,13 @@ export interface ContactSyncOptions {
 }
 
 export interface ContactUpdateOptions {
+  /** Compute a tag edit from the contact in the write transaction. */
+  tagEdit?: {
+    linkKey?: string;
+    tag?: { id: string; name: string };
+    apply(contact: DbContact, link: unknown): string[];
+    saved?(db: WAProDatabase, before: DbContact, after: DbContact): Promise<void>;
+  };
   /** For a change that is not about this one contact: it does not bring a contact back that was deleted in the cloud. */
   keepDeleted?: boolean;
 }

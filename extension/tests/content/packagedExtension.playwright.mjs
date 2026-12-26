@@ -109,14 +109,39 @@ function pretend([me, ana, ben, myLid, carl, group]) {
   add(ben, 'How much?', false);
   const nothing = async () => undefined;
   const nothingNow = () => undefined;
+  const lists = host.lists = {};
+  const addChats = async (id, ids) => {
+    for (const chat of ids) lists[id].labelItemCollection._models.push({ parentType: 'Chat', parentId: chat });
+  };
   const WPP = {
     isFullReady: true, isReady: true, isInjected: true,
     conn: { getMyUserId: () => wid(me), getMyUserLid: () => wid(myLid), isMainReady: () => true, isAuthenticated: () => true },
     contact: { get: async id => people[id], list: async () => Object.values(people), getProfilePictureUrl: nothing, getStatus: nothing, queryExists: nothing },
     blocklist: { all: () => [wid('6589990000@c.us')] },
     labels: { getAllLabels: async () => [] },
+    lists: {
+      list: () => Object.values(lists),
+      getColorPalette: () => ['#ff0000', '#00ff00'],
+      async create(name, ids, hexColor) {
+        const id = '42';
+        lists[id] = { id, type: 5, name, hexColor, labelItemCollection: { _models: [] } };
+        await addChats(id, ids);
+        return id;
+      },
+      addChats,
+      async removeChats(id, ids) {
+        const items = lists[id].labelItemCollection;
+        items._models = items._models.filter(item => !ids.includes(item.parentId));
+      },
+      async rename(id, name) { lists[id].name = name; },
+      async remove(id) { delete lists[id]; },
+    },
     profile: {},
-    whatsapp: { functions: {}, lidPnCache: { getPhoneNumber: nothingNow, getCurrentLid: nothingNow } },
+    whatsapp: {
+      functions: {}, lidPnCache: { getPhoneNumber: nothingNow, getCurrentLid: nothingNow },
+      LabelStore: { get: id => lists[id], getModelsArray: () => Object.values(lists) },
+      ChatStore: { get: id => chats[id], getModelsArray: () => Object.values(chats) },
+    },
     ev: { on(name, run) { (handlers[name] ||= []).push(run); }, off() {} },
     chat: {
       getActiveChat: () => active,
@@ -224,6 +249,36 @@ try {
   await root.locator('.wa-pro-companion-tag', { hasText: 'VIP' }).waitFor();
   assert.equal(await root.locator('.wa-pro-companion-note textarea').inputValue(), 'Likes blue');
   console.log('Step 1: chat, tag and note passed.');
+
+  // Start in the panel so every write passes through both extension scripts.
+  const requestList = (apiType, payload) => panel().evaluate(([apiType, payload]) => new Promise((resolve, reject) => {
+    const requestId = crypto.randomUUID();
+    const receive = ({ data }) => {
+      if (data?.type !== 'WA_RESPONSE' || data.requestId !== requestId) return;
+      window.removeEventListener('message', receive);
+      clearTimeout(timer);
+      resolve(data.payload);
+    };
+    const timer = setTimeout(() => {
+      window.removeEventListener('message', receive);
+      reject(new Error(apiType + ' timed out'));
+    }, 10_000);
+    window.addEventListener('message', receive);
+    window.parent.postMessage({ type: 'WA_REQUEST', requestId, payload: { apiType, ...payload } }, '*');
+  }), [apiType, { ...payload, expectedNumber: ME }]);
+  const list = () => page.evaluate(() => window.host.lists['42']);
+  assert.deepEqual(await requestList('CREATE_LIST', { name: 'Leads', color: '#05ee00' }), { id: '42' });
+  assert.equal((await list()).name, 'Leads');
+  assert.equal((await list()).hexColor, '#00ff00');
+  const listId = '42';
+  assert.deepEqual(await requestList('CHANGE_LIST', { listId, add: [ANA], remove: [] }), { changed: [ANA] });
+  assert.deepEqual((await list()).labelItemCollection._models, [{ parentType: 'Chat', parentId: ANA }]);
+  assert.deepEqual(await requestList('CHANGE_LIST', { listId, add: [BEN], remove: [ANA] }), { changed: [BEN, ANA] });
+  assert.deepEqual((await list()).labelItemCollection._models, [{ parentType: 'Chat', parentId: BEN }]);
+  assert.deepEqual(await requestList('RENAME_LIST', { listId, name: 'Priority' }), {});
+  assert.equal((await list()).name, 'Priority');
+  assert.deepEqual(await requestList('DELETE_LIST', { listId }), {});
+  assert.equal(await list(), undefined);
 
   // ---------- Step 2: follow-up reminders ----------
   await root.getByText('+ Add').click();

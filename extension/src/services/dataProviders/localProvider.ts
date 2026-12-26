@@ -6,6 +6,7 @@ import { debugLogger } from '../../utils/debug';
 import type { DbContact, DbKnowledgeEntry, DbMessage, DbTodo, DbCampaign, DbSetting, DbTimeBasedReply, DbAction, DbCustomTag, DbAIAnalysisReport, DbAIPrompt, DbMedia, DbMediaTag, DbCallLog, DbPlugin } from '../../types/whatsapp';
 import type {
   ContactDataProvider,
+  ContactUpdateOptions,
   ContactFilter,
   ContactSyncOptions,
   KnowledgeDataProvider,
@@ -76,7 +77,8 @@ class LocalContactProvider implements ContactDataProvider {
     return created || (contact as DbContact);
   }
 
-  async update(id: string, payload: Partial<DbContact['customData']>, waContact?: WAContact): Promise<any> {
+  async update(id: string, payload: Partial<DbContact['customData']>, waContact?: WAContact, options?: ContactUpdateOptions): Promise<any> {
+    if (options?.tagEdit) return dbUtils.editContactTags(id, options.tagEdit);
     return await dbUtils.updateContactCustomData(id, payload, waContact);
   }
 

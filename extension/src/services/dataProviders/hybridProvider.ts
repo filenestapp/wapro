@@ -265,20 +265,23 @@ export class HybridDataProvider implements DataProvider {
       }
     },
 
-    update: async (id: string, payload: any, contactInfo?: WAContact, { keepDeleted }: ContactUpdateOptions = {}): Promise<any> => {
+    update: async (id: string, payload: any, contactInfo?: WAContact, { keepDeleted, tagEdit }: ContactUpdateOptions = {}): Promise<any> => {
       const still = sameAccount();
       const owner = presentOwner();
-      const ends = changeStarts(owner.account, 'contact', id, personFields(payload));
+      const ends = changeStarts(owner.account, 'contact', id, tagEdit ? ['customTags'] : personFields(payload));
       try {
-        const before = await localDataProvider.contacts.get(id);
-        still();
-        const former = { version: before?.version ?? 0, customTags: before?.customData?.customTags ?? [] };
-        const result = await localDataProvider.contacts.update(id, payload);
-        if (!result) {
-          return null;
+        let before: DbContact | null;
+        if (tagEdit) {
+          const saved = await localDataProvider.contacts.update(id, payload, undefined, { tagEdit });
+          if (!saved) return null;
+          before = saved.before;
+          payload = { customTags: saved.customTags };
+        } else {
+          before = await localDataProvider.contacts.get(id);
+          still();
+          if (!(await localDataProvider.contacts.update(id, payload))) return null;
         }
-
-        // 异步同步到远程
+        const former = { version: before?.version ?? 0, customTags: before?.customData?.customTags ?? [] };
         const fields = personFields(payload).filter(field => JSON.stringify(payload[field]) !== JSON.stringify((before?.customData as any)?.[field]));
         await this.syncToRemote(
           () => remoteDataProvider.contacts.update(id, payload, contactInfo, { former, keepDeleted }),

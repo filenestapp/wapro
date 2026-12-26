@@ -1,6 +1,8 @@
 import { useState, useCallback } from 'react';
 import { debugLogger } from '../../../utils/debug';
 import { GetDisplayNameFromContact } from '../../../utils/functions';
+import { watchAccount } from '../../../services/currentAccount';
+import { getOpenNumber } from '../../../services/auth/sessionStore';
 import { tagLinks } from '../../../services/tagLinks';
 import { editTags } from '../utils/editContact';
 
@@ -26,10 +28,14 @@ export const useBatchOperations = (
     setBatchProcessing(true);
     const successCount = { success: 0, failed: 0, contacts: [] };
     const contactIds = Array.from(selectedContactIds);
+    const number = getOpenNumber();
+    const same = number && watchAccount();
+    const current = () => getOpenNumber() === number && (!same || same());
 
     try {
       await tagLinks.whileTagsChange(async () => {
         for (const contactId of contactIds) {
+          if (!current()) return;
           try {
             const contact = contacts.find(c => c.id === contactId);
             if (!contact) continue;
@@ -45,6 +51,7 @@ export const useBatchOperations = (
               action: batchOperationMode === 'add' ? 'tags added' : 'tags removed'
             });
           } catch (error) {
+            if (!current()) return;
             debugLogger.error(`Failed to ${batchOperationMode} tags for contact ${contactId}:`, error);
             successCount.failed++;
             successCount.contacts.push({
@@ -56,6 +63,7 @@ export const useBatchOperations = (
         }
       });
 
+      if (!current()) return;
       await loadContacts();
 
       showAlert({

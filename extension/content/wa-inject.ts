@@ -7,13 +7,14 @@ import { serveFollowUp } from './services/smartFollowUp';
 import { postMessageToWindow } from './utils/utils';
 
 // Global reference to the service instance
-let waInjectInstance: WAInjectService;
+const page = window as Window & { waProRequests?: AbortController; waProInjection?: WAInjectService };
+let waInjectInstance = page.waProInjection;
 
 // Initialize the service when requested
 function initializeWAInject(requestId: string|undefined = undefined) {
   if (waInjectInstance) return;
   
-  waInjectInstance = WAInjectService.getInstance();
+  waInjectInstance = page.waProInjection = WAInjectService.getInstance();
   
   // Set up ready callback to notify content script
   waInjectInstance.setReadyCallback((user: any) => {
@@ -35,7 +36,9 @@ function initializeWAInject(requestId: string|undefined = undefined) {
   }
 }
 
-// Listen for initialization requests from content script
+// A second injection must not execute a request twice.
+page.waProRequests?.abort();
+page.waProRequests = new AbortController();
 window.addEventListener('message', async (event: MessageEvent) => {
   if (event?.source && event.source !== window) return;
   const message = event.data as PostMessage;
@@ -74,11 +77,9 @@ window.addEventListener('message', async (event: MessageEvent) => {
         throw new Error(`Method ${method} not found`);
       }
       const fn = (waPro as any)[method];
-      // 运行时校验是否为函数
       if (typeof fn !== 'function') {
         throw new Error(`Method ${method} not found on waPro`);
       }
-      // 保证 this 指向 waPro
       const result = await fn.apply(waPro, args);
       
       // window.postMessage({
@@ -105,7 +106,7 @@ window.addEventListener('message', async (event: MessageEvent) => {
       })
     }
   }
-});
+}, { signal: page.waProRequests.signal });
 
 // Auto-initialize if WPP is already available
 // if ((window as any).WPP) {
