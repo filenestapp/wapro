@@ -1113,9 +1113,11 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       }
     });
 
-    it('a late Flow with one ambiguous file send skips the nearby regular run', async () => {
+    it.each(['rejected', 'ERROR_UNKNOWN'])('a late Flow with one ambiguous file send skips the nearby regular run (%s)', async outcome => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      const sendFileMessage = vi.fn().mockRejectedValue(new Error('Lost connection'));
+      const sendFileMessage = outcome === 'rejected'
+        ? vi.fn().mockRejectedValue(new Error('Lost connection'))
+        : vi.fn().mockResolvedValue({ id: 'queued', sendMsgResult: { messageSendResult: outcome } });
       vi.stubGlobal('WPP', { chat: { sendFileMessage } });
       try {
         vi.setSystemTime(new Date(2030, 0, 8, 8, 0));

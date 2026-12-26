@@ -140,8 +140,74 @@ it('keeps missing file results and network errors unconfirmed', async () => {
   expect(await results()).toEqual([...unconfirmed, 'pending', 'pending'])
 })
 
-it('uses the fallback for empty send errors', async () => {
-  const sendTextMessage = vi.fn().mockRejectedValueOnce('').mockRejectedValueOnce(new Error())
+it('only accepts an explicit OK result for a file, including after registration', async () => {
+  const service = WAProService.getInstance()
+  const file = new File(['a'], 'a.txt', { type: 'text/plain' })
+  const sendFileMessage = vi.fn()
+  ;(window as any).WPP = { chat: { sendFileMessage } }
+  for (const code of ['ERROR_UNKNOWN', 'ERROR_EXPIRED', 'ERROR_CANCELLED', 'ERROR_UPLOAD', 'ERROR_NETWORK', 'other']) {
+    sendFileMessage.mockResolvedValueOnce({ id: 'queued', ack: 1, sendMsgResult: { messageSendResult: code } })
+    expect((await service.sendFileMessage(contacts[0], file)).messageSendResult).toBe('Message send no result')
+  }
+  sendFileMessage.mockResolvedValueOnce({ id: 'sent', ack: 1, sendMsgResult: { messageSendResult: 'OK', t: 42 } })
+  expect(await service.sendFileMessage(contacts[0], file)).toEqual({ id: 'sent', ack: 1, messageSendResult: 'OK', t: 42 })
+})
+
+it('fails before queueing when a send method is missing or the data URL is invalid', async () => {
+  const service = WAProService.getInstance()
+  const file = new File(['a'], 'a.txt', { type: 'text/plain' })
+  ;(window as any).WPP = { chat: {} }
+  expect((await service.sendFileMessage(contacts[0], file)).messageSendResult).toBe('File message send failed')
+  expect((await service.sendMessage(contacts[0], 'Hello')).messageSendResult).toBe('Message send failed')
+  ;(window as any).WPP.chat.sendFileMessage = vi.fn().mockRejectedValue('invalid_data_url')
+  expect((await service.sendFileMessage(contacts[0], file)).messageSendResult).toBe('invalid_data_url')
+})
+
+it('keeps rejected text acknowledgements unconfirmed and resumes only pending recipients', async () => {
+  const sendTextMessage = vi.fn()
+    .mockRejectedValueOnce(new Error('Lost acknowledgement'))
+    .mockImplementationOnce(async () => ({
+      id: 'queued', sendMsgResult: Promise.reject(Object.assign(new Error('Late error'), { code: 'invalid_wid' })),
+    }))
+    .mockRejectedValueOnce('OK')
+    .mockResolvedValue({ id: 'sent', sendMsgResult: { messageSendResult: 'OK' } })
+  ;(window as any).WPP = { chat: { sendTextMessage } }
+  page = (called, [id, text]) => called === 'openChat' ? true : WAProService.getInstance().sendMessage(id, text)
+  const paused = await send()
+  expect(paused).toMatchObject({ status: 'paused', failureReason: 'WHATSAPP_NOT_ANSWERING' })
+  expect(await results()).toEqual([...unconfirmed, 'pending', 'pending'])
+  const sender = Object.assign(createSendCampaignMessage(paused, 10), { makeDelay: async () => {} })
+  expect(await sender.resume()).toMatchObject({ status: 'completed', successCount: 2 })
+  expect(await results()).toEqual([...unconfirmed, 'success', 'success'])
+  expect(sendTextMessage.mock.calls.map(([id]) => id)).toEqual(contacts)
+})
+
+it('keeps text validation failures as text and never interprets their messages as outcomes', async () => {
+  const sendTextMessage = vi.fn()
+  ;(window as any).WPP = { chat: { sendTextMessage } }
+  const service = WAProService.getInstance()
+  sendTextMessage.mockRejectedValueOnce(Object.assign(new Error('Invalid mentions'), { code: 'mentioned_list_is_not_array' }))
+  expect((await service.sendMessage(contacts[0], 'Hello')).messageSendResult).toBe('Invalid mentions')
+  for (const reason of ['OK', 'ERROR_NETWORK', 'ERROR_UNKNOWN', 'Message send no result', 'SEND_UNCONFIRMED']) {
+    sendTextMessage.mockRejectedValueOnce(Object.assign(new Error(reason), { code: 'invalid_wid' }))
+    expect((await service.sendMessage(contacts[0], 'Hello')).messageSendResult).toBe(`Message send failed: ${reason}`)
+  }
+})
+
+it('does not repeat an uncertain text after falling back from an unusable quote', async () => {
+  const sendTextMessage = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error('Gone'), { code: 'msg_not_found' }))
+    .mockRejectedValueOnce(new Error('Lost acknowledgement'))
+  ;(window as any).WPP = { chat: { sendTextMessage, getMessageById: async () => ({}) } }
+  expect(await WAProService.getInstance().sendMessage(contacts[0], 'Hello', { quotedMsg: 'm' }))
+    .toMatchObject({ messageSendResult: 'Message send no result', quotedMsgFallback: true })
+  expect(sendTextMessage.mock.calls.map(([, , options]) => options.quotedMsg)).toEqual(['m', undefined])
+})
+
+it('uses the fallback for empty validation errors', async () => {
+  const sendTextMessage = vi.fn()
+    .mockRejectedValueOnce(Object.assign(new Error(), { code: 'invalid_wid' }))
+    .mockRejectedValueOnce({ code: 'chat_not_found' })
   ;(window as any).WPP = { chat: { sendTextMessage } }
   const service = WAProService.getInstance()
   for (const id of contacts.slice(0, 2)) {

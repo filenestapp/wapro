@@ -32,14 +32,38 @@ const QUOTE_LOOKUP_MS = 10_000;
 
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
 
+const NO_SEND_RESULT = 'Message send no result';
+const unconfirmedSend = (): messageSendResult => ({ messageSendResult: NO_SEND_RESULT, ack: 0, id: '', t: 0 });
+
 function failedSend(error: unknown): messageSendResult {
   const message = error instanceof Error ? error.message : error;
+  const reason = typeof message === 'string' && message ? message : 'Unknown error';
+  // The campaign uses the same field for error text and delivery outcomes.
+  const reserved = reason === 'OK' || reason.startsWith('ERROR_') || reason === NO_SEND_RESULT || reason === 'SEND_UNCONFIRMED';
   return {
-    messageSendResult: typeof message === 'string' && message ? message : 'Unknown error',
+    messageSendResult: reserved ? `Message send failed: ${reason}` : reason,
     ack: 0,
     id: '',
     t: 0,
   };
+}
+
+type SendStage = 'prepare' | 'send' | 'result';
+const PRE_QUEUE_ERRORS = new Set(['invalid_wid', 'chat_not_found', 'not_a_group', 'mentioned_is_not_user']);
+const TEXT_PRE_QUEUE_ERRORS = new Set([
+  ...UNUSABLE_QUOTE,
+  'message_key_is_not_from_me', 'message_key_remote_id_is_not_same_of_chat', 'mentioned_list_is_not_array',
+  'buttons_not_a_array', 'buttons_must_between_1_and_3_options', 'reply_and_cta_btn_not_allowed',
+  'can_not_send_message_to_this_groupType', 'type_not_valid_for_newsletter', 'group_not_exist', 'is_not_community',
+]);
+
+// Only local preparation and WA-JS validation before queueing prove non-delivery.
+function sendError(kind: 'text' | 'file', stage: SendStage, error: unknown): messageSendResult {
+  if (stage === 'prepare') return failedSend(error);
+  if (stage === 'result') return unconfirmedSend();
+  const code = (error as { code?: string } | null)?.code ?? '';
+  const refused = kind === 'text' ? TEXT_PRE_QUEUE_ERRORS.has(code) : error === 'invalid_data_url' || code === 'file_too_large';
+  return PRE_QUEUE_ERRORS.has(code) || refused ? failedSend(error) : unconfirmedSend();
 }
 
 export class WAProService extends Singleton<WAProService> {
@@ -590,6 +614,7 @@ export class WAProService extends Singleton<WAProService> {
   // Send text message
   public async sendMessage(contactId: string, message: string, options?: any): Promise<messageSendResult> {
     debugLogger.log('Sending message to:', contactId, 'with message:', message, options);
+    let stage: SendStage = 'prepare';
     try {
       // Use WPP to send message
       if (typeof message !== 'string') {
@@ -601,6 +626,10 @@ export class WAProService extends Singleton<WAProService> {
         };
       }
 
+      const withoutQuote = async (error: unknown) => {
+        const sent = await this.sendMessage(contactId, message, { ...options, quotedMsg: undefined, quotedMsgPayload: undefined });
+        return { ...sent, quotedMsgFallback: true, quotedMsgError: error instanceof Error ? error.message : String(error || '') };
+      };
       if (typeof options?.quotedMsg === 'string') {
         // Looked up first: nothing has been sent yet, so whatever goes wrong here, the text can still go alone.
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -613,39 +642,27 @@ export class WAProService extends Singleton<WAProService> {
         clearTimeout(timer);
         if (!lookup.found) {
           debugLogger.warn('[WAProService] Quoted message not found, sending without quote:', lookup.error);
-          const sent = await this.sendMessage(contactId, message, { ...options, quotedMsg: undefined, quotedMsgPayload: undefined });
-          return { ...sent, quotedMsgFallback: true, quotedMsgError: lookup.error instanceof Error ? lookup.error.message : String(lookup.error || '') };
+          return withoutQuote(lookup.error);
         }
       }
 
+      const chat = window.WPP?.chat;
+      if (typeof chat?.sendTextMessage !== 'function') return failedSend('Message send failed');
       const quotedAttempted = !!(options && (options.quotedMsg || options.quotedMsgPayload));
       let result: any;
+      stage = 'send';
       try {
-        result = await window.WPP?.chat.sendTextMessage(contactId, message, options);
-      } catch (sendError: any) {
-        if (quotedAttempted && UNUSABLE_QUOTE.has(sendError?.code)) {
-          // Quoted message could not be resolved (e.g. message no longer in WhatsApp Web local cache).
-          // Degrade to a plain message so the business flow is not blocked. After any other error the message
-          // may have left already, so it is not sent a second time.
-          debugLogger.error('[WAProService] Quoted message send failed, retrying without quote:', sendError);
-          const fallbackOptions = { ...(options || {}), quotedMsg: undefined, quotedMsgPayload: undefined };
-          result = await window.WPP?.chat.sendTextMessage(contactId, message, fallbackOptions);
-          const fallbackResult = await this.buildMessageSendResult(result);
-          return {
-            ...fallbackResult,
-            quotedMsgFallback: true,
-            quotedMsgError: sendError instanceof Error ? sendError.message : String(sendError || ''),
-          };
-        }
-        debugLogger.error('Error sending message:', sendError);
-        return failedSend(sendError);
+        result = await chat.sendTextMessage(contactId, message, options);
+      } catch (error: any) {
+        if (!quotedAttempted || !UNUSABLE_QUOTE.has(error?.code)) throw error;
+        return withoutQuote(error);
       }
 
-      debugLogger.log('Message sent:', result);
-      return this.buildMessageSendResult(result);
+      stage = 'result';
+      return await this.buildMessageSendResult(result);
     } catch (error) {
       debugLogger.error('Error sending message:', error);
-      return failedSend(error);
+      return sendError('text', stage, error);
     }
   }
 
@@ -663,7 +680,7 @@ export class WAProService extends Singleton<WAProService> {
     debugLogger.log('Message sent result:', sendMsgResult);
     return {
       ack: result.ack,
-      messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
+      messageSendResult: sendMsgResult?.messageSendResult || NO_SEND_RESULT,
       id: result.id,
       t: sendMsgResult?.t || 0,
     };
@@ -671,7 +688,7 @@ export class WAProService extends Singleton<WAProService> {
 
   // Send file message
   public async sendFileMessage(contactId: string, file: any, caption?: string): Promise<messageSendResult> {
-    let stage: 'prepare' | 'send' | 'result' = 'prepare';
+    let stage: SendStage = 'prepare';
     try {
       // Convert data URL to File object if needed
       let fileToSend = file;
@@ -728,22 +745,18 @@ export class WAProService extends Singleton<WAProService> {
       stage = 'send';
       const result = await chat.sendFileMessage(contactId, fileToSend, options);
       stage = 'result';
-      if (!result) return failedSend('Message send no result');
+      if (!result) return unconfirmedSend();
       const sendMsgResult = await result.sendMsgResult;
       debugLogger.log('Message sent result:', sendMsgResult);
       return {
         ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
+        messageSendResult: sendMsgResult?.messageSendResult === 'OK' ? 'OK' : NO_SEND_RESULT,
         id: result.id,
         t: sendMsgResult?.t || 0,
       }
     } catch (error: any) {
       debugLogger.error('Error sending file message:', error);
-      // Only local preparation and WA-JS validation before sendToChat prove the file was not sent.
-      if (stage === 'prepare' || (stage === 'send' && (
-        error === 'invalid_data_url' || ['invalid_wid', 'chat_not_found', 'file_too_large'].includes(error?.code)
-      ))) return failedSend(error);
-      return failedSend('Message send no result');
+      return sendError('file', stage, error);
     }
   }
 
