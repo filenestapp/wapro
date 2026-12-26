@@ -1,4 +1,8 @@
+import { act, renderHook } from '@testing-library/react';
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { deleteList } from '../../../content/services/whatsappLists';
+import { useBatchOperations } from '../../../src/pages/Contacts/hooks/useBatchOperations';
+import { useCustomTags } from '../../../src/pages/Contacts/hooks/useCustomTags';
 import { editTags } from '../../../src/pages/Contacts/utils/editContact';
 import { setCover } from '../../../src/services/access';
 import { setOpenNumber } from '../../../src/services/auth/sessionStore';
@@ -9,7 +13,8 @@ import { currentAccount } from '../../../src/services/currentAccount';
 import { customTagService } from '../../../src/services/customTagService';
 import { settingService } from '../../../src/services/settingService';
 import { noteInCloud } from '../../../src/services/sync/cloudDeletedContacts';
-import { TagLinks } from '../../../src/services/tagLinks';
+import * as syncState from '../../../src/services/syncTimeManager';
+import { TagLinks, tagLinks } from '../../../src/services/tagLinks';
 import { TAG_LINKS_EVENT } from '../../../src/services/tagLinks/keys';
 import whatsappService from '../../../src/services/whatsapp';
 import { closeAllDatabases, db, dbUtils, getCurrentDatabase, initializeDatabase, switchUserDatabase } from '../../../src/utils/database';
@@ -134,6 +139,7 @@ describe('the first comparison', () => {
 describe('afterwards', () => {
   it('brings changes on either side to the other', async () => {
     const { label } = await linked([a, b]);
+    links.start(cloud);
     await change(c, tags => [...tags, 'VIP']);
     await change(a, () => []);
     whatsapp.lists.get(label)!.chats.add(people[3]);
@@ -142,7 +148,7 @@ describe('afterwards', () => {
     expect(await tagged('VIP')).toEqual([b, c, people[3]]);
   });
 
-  it('takes a tag off only after WhatsApp has shown it twice, or has said so', async () => {
+  it('requires two readings thirty seconds apart even after a removal event', async () => {
     const { label } = await linked([a, b, c]);
     whatsapp.lists.get(label)!.chats.delete(a);
     await links.run();
@@ -157,6 +163,12 @@ describe('afterwards', () => {
     await links.run();
     expect(await tagged('VIP')).toEqual([b, c]);
     later(10_000);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([b, c]);
+    later(19_999);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([b, c]);
+    later(1);
     await links.run();
     expect(await tagged('VIP')).toEqual([c]);
   });
@@ -207,14 +219,17 @@ describe('afterwards', () => {
     expect(await tagged('VIP')).toEqual(people);
   });
 
-  it('keeps the tag of a deleted chat, and labels the chat when it is back', async () => {
-    const { label } = await linked([a, b]);
+  it('keeps the tag of a deleted chat, and restores the label after confirmation', async () => {
+    const { tag, label } = await linked([a, b]);
     whatsapp.chats.delete(a);
     whatsapp.lists.get(label)!.chats.delete(a);
     await settle();
     expect(await tagged('VIP')).toEqual([a, b]);
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
     whatsapp.chats.add(a);
-    await links.run();
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    await links.undo(tag.id!, 'removed');
     expect(whatsapp.members(label)).toEqual([a, b]);
   });
 
@@ -284,8 +299,14 @@ describe('afterwards', () => {
     expect(links.getView().links[tag.id!].isRefused).toBe(false);
   });
 
+  const repeatRemoval = (tagId: string, labelId: string) => {
+    const active = new Map([['VIP', { tagId, labelId }]]);
+    (links as any).onEdit({ detail: { id: b, before: ['VIP'], after: [], links: active } });
+  };
+
   it('stops when the same thing is changed back again and again', async () => {
-    const { label } = await linked([a]);
+    const { label, tag } = await linked([a]);
+    links.start(cloud);
     for (let round = 0; round < 8; round++) {
       await change(b, tags => [...new Set([...tags, 'VIP'])]);
       await links.run();
@@ -293,14 +314,14 @@ describe('afterwards', () => {
       await links.run();
     }
     expect(whatsapp.writes().filter(({ payload }) => [...payload.add, ...payload.remove].includes(b))).toHaveLength(3);
-    (links as any).onEdit({ detail: { id: b, before: ['VIP'], after: [] } });
+    repeatRemoval(tag.id!, label);
     // The panel goes on comparing meanwhile.
     for (let minutes = 0; minutes < 12; minutes += 2) { later(2 * 60_000); await links.run(); }
     expect(whatsapp.members(label)).toEqual([a]);
   });
 
   it('goes on after the usual time when the clock was set back', async () => {
-    const { label } = await linked([a]);
+    const { label, tag } = await linked([a]);
     links.start(cloud);
     for (let round = 0; round < 4; round++) {
       await change(b, tags => [...new Set([...tags, 'VIP'])]);
@@ -311,12 +332,12 @@ describe('afterwards', () => {
     expect(whatsapp.members(label)).toEqual([a, b]);
     later(-3 * 60 * 60_000);
     // Still in the same 10 minutes.
-    (links as any).onEdit({ detail: { id: b, before: ['VIP'], after: [] } });
+    repeatRemoval(tag.id!, label);
     await links.run();
     expect(whatsapp.members(label)).toEqual([a, b]);
     for (let minutes = 0; minutes < 12; minutes += 2) {
       later(2 * 60_000);
-      (links as any).onEdit({ detail: { id: b, before: ['VIP'], after: [] } });
+      repeatRemoval(tag.id!, label);
       await links.run();
     }
     expect(whatsapp.members(label)).toEqual([a]);
@@ -379,6 +400,87 @@ describe('names', () => {
     expect(whatsapp.members(label)).toEqual([a, b]);
     expect(whatsapp.lists.get(label)!.name).toBe('Gold');
     expect(await tagged('Gold')).toEqual([a, b]);
+  });
+});
+
+describe('a fresh comparison when the link is enabled again', () => {
+  const scenarios = [1, 2].flatMap(count => [true, false].flatMap(adding =>
+    [false, true].map(restart => ({ count, adding, restart }))));
+
+  it.each(scenarios)('asks before joining after editing while off, contacts $count, adding $adding, restart $restart', async ({ count, adding, restart }) => {
+    const ids = people.slice(0, count);
+    const { tag, label } = await linked(adding ? [] : ids);
+    links.start(cloud);
+    await links.setLinked(tag, false);
+    for (const id of ids) await change(id, () => adding ? ['VIP'] : []);
+    later(5000);
+    if (restart) { links.stop(); await reopen(0); }
+    await links.setLinked(tag, true);
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(whatsapp.members(label)).toEqual(adding ? [] : ids);
+    expect(await tagged('VIP')).toEqual(adding ? ids : []);
+    expect(links.getView().links[tag.id!].twin).toMatchObject({ here: adding ? count : 0, there: adding ? 0 : count });
+    await links.setLinked(tag, true, true);
+    await settle();
+    expect(await tagged('VIP')).toEqual(ids);
+    expect(whatsapp.members(label)).toEqual(ids);
+  });
+
+  it.each([true, false])('applies edits on the current link immediately, adding %s', async adding => {
+    const { tag, label } = await linked(adding ? [] : [a]);
+    await links.setLinked(tag, false);
+    await links.setLinked(tag, true);
+    links.start(cloud);
+    await change(a, () => adding ? ['VIP'] : []);
+    await links.run();
+    expect(whatsapp.members(label)).toEqual(adding ? [a] : []);
+    expect(links.getView().links[tag.id!]).toMatchObject({ removed: [], untagged: [] });
+  });
+
+  it.each([true, false])('asks after a remote switch replaces an unfinished activation, adding %s', async adding => {
+    const ids = [a, b];
+    const { tag, label } = await linked(adding ? [] : ids);
+    await links.setLinked(tag, false);
+    let reads = 0;
+    whatsapp.before = type => {
+      if (type === 'GET_LISTS' && ++reads === 3) throw new Error('No reply');
+    };
+    await links.setLinked(tag, true);
+    expect(reads).toBe(3);
+    whatsapp.before = () => {};
+    const key = `tagLink:${number}:${tag.id}`;
+    const link = await linkOf(tag.id!);
+    await db.settings.update(key, { value: { ...link, on: false } });
+    if (adding) await links.run();
+    links.start(cloud);
+    for (const id of ids) await change(id, () => adding ? ['VIP'] : []);
+    await db.settings.update(key, { value: { ...link, mark: 'next' } });
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(await tagged('VIP')).toEqual(adding ? ids : []);
+    expect(whatsapp.members(label)).toEqual(adding ? [] : ids);
+    expect(links.getView().links[tag.id!][adding ? 'removed' : 'untagged']).toEqual(ids);
+  });
+
+  it.each(scenarios)('leaves both lists alone after a remote switch cycle, contacts $count, adding $adding, restart $restart', async ({ count, adding, restart }) => {
+    vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+    const ids = people.slice(0, count);
+    const { tag, label } = await linked(adding ? [] : ids);
+    const key = `tagLink:${number}:${tag.id}`;
+    const link = await linkOf(tag.id!);
+    links.start(cloud);
+    for (const id of ids) await change(id, () => adding ? ['VIP'] : []);
+    expect(await db.settings.where('key').startsWith('tagLinkState:edit:').count()).toBe(count);
+    await db.settings.update(key, { value: { ...link, on: false } });
+    await db.settings.update(key, { value: { ...link, mark: 'enabled-again' } });
+    if (restart) { links.stop(); await reopen(0); }
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(whatsapp.members(label)).toEqual(adding ? [] : ids);
+    expect(await tagged('VIP')).toEqual(adding ? ids : []);
+    expect(links.getView().links[tag.id!][adding ? 'removed' : 'untagged']).toEqual(ids);
+    expect(await db.settings.where('key').startsWith('tagLinkState:edit:').count()).toBe(0);
   });
 });
 
@@ -1288,6 +1390,7 @@ describe('two IDs of one person that WhatsApp links', () => {
     await db.contacts.delete(c);
     invalidateContactCache();
     const { label, tag } = await linked([b]);
+    links.start(cloud);
     [c, 'a@lid'].forEach(id => whatsapp.lists.get(label)!.chats.add(id));
     await links.run();
     await person(c);
@@ -1536,6 +1639,7 @@ describe('labels that WhatsApp made', () => {
     await links.run();
     expect((await customTagService.list()).map(({ name }) => name)).toEqual(['Paid']);
     whatsapp.lists.get('7')!.chats.clear();
+    event('remove', a, '7');
     await settle();
     expect(await tagged('Paid')).toEqual([]);
     await change(b, tags => [...tags, 'Paid']);
@@ -1570,16 +1674,22 @@ describe('what WhatsApp answers', () => {
     expect(whatsapp.members('2')).toEqual([a, b]);
   });
 
-  it('does not undo a rename that it did not make', async () => {
+  it.each(['in the same session', 'after a restart'])('retries an unconfirmed rename %s without undoing it', async when => {
     const { label, tag } = await linked([a]);
     whatsapp.isDeaf = true;
     await links.rename(tag, 'Gold');
     await links.run();
     await links.run();
     expect((await customTagService.list()).map(({ name }) => name)).toEqual(['Gold']);
+    expect(whatsapp.lists.get(label)!.name).toBe('VIP');
+    expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value.name).toBe('VIP');
     whatsapp.isDeaf = false;
+    if (when === 'after a restart') await reopen(0);
+    whatsapp.requests = [];
     await links.run();
+    expect(whatsapp.writes()).toEqual([{ type: 'RENAME_LIST', payload: { expectedNumber: number, listId: label, name: 'Gold' } }]);
     expect(whatsapp.lists.get(label)!.name).toBe('Gold');
+    expect(await tagged('Gold')).toEqual([a]);
   });
 
   it('changes nothing where labels cannot be changed, and brings what changes there', async () => {
@@ -1683,6 +1793,8 @@ describe('a label that is about something else now', () => {
   it('comes as a new tag after the tag was deleted together with its label', async () => {
     const { label, tag } = await linked([a]);
     await links.remove(tag, true);
+    expect(await linkOf(tag.id!)).toEqual({ on: false, labelId: label, name: 'VIP' });
+    await settle();
     expect(await linkOf(tag.id!)).toEqual({ on: false });
     whatsapp.add('VIP', [b], label);
     await links.run();
@@ -1692,6 +1804,7 @@ describe('a label that is about something else now', () => {
     await db.customTags.clear();
     await links.remove({ ...tag, id: ids[0] } as any, true).catch(() => {});
     whatsapp.lists.clear();
+    await settle();
     whatsapp.add('VIP', [b], label);
     await links.run();
     ids.push((await tagOf('VIP')).id!);
@@ -1872,9 +1985,13 @@ describe('when the panel is stopped in between', () => {
         whatsapp.add('Fresh', [a]);
         links = new TagLinks();
         (links as any).cloud = cloud;
-        (links as any).takenOff.set(`${1} ${b}`, Date.now() - 20_000);
+        (links as any).compared.set('VIP', Date.now() - 60_000);
+        (links as any).seenLabel.set(`1 ${b}`, {
+          at: Date.now() - 60_000, chats: [b], sightings: new Map([[b, Date.now() - 60_000]]),
+        });
+        (links as any).firstSeen.set(`1 person VIP ${b}`, Date.now() - 30_000);
         (links as any).database = getCurrentDatabase().name;
-        (links as any).firstSeen.set('label Gone', Date.now() - 60_000);
+        (links as any).firstSeen.set('5 label Gone', Date.now() - 60_000);
         (links as any).page = whatsapp.page;
         const tag = await customTagService.get('VIP');
         switchUserDatabase('tag-links-2');
@@ -2008,4 +2125,2245 @@ it('notices edits here, but not its own', async () => {
   expect(soon).not.toHaveBeenCalled();
   await change(a, () => []);
   expect(soon).toHaveBeenCalledOnce();
+});
+
+describe('reading WhatsApp lists in the background', () => {
+  const tick = async (ms: number) => {
+    await vi.advanceTimersByTimeAsync(ms);
+    await (links as any).queue;
+  };
+  const notify = (type = 'LISTS_CHANGED') => (whatsappService as any).dispatchContentMessage({ type });
+  const start = async () => {
+    const now = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'], now });
+    const { label } = await linked([a, b]);
+    links.start(cloud);
+    await tick(1000);
+    whatsapp.requests = [];
+    cloud.read.mockClear();
+    return label;
+  };
+
+  it('reads memory every fifteen seconds and compares unchanged lists only after two minutes', async () => {
+    const label = await start();
+    const read = vi.spyOn(cloud, 'isRead');
+    const contacts = vi.spyOn(contactService, 'list');
+    whatsapp.chats = new Set([...whatsapp.chats].reverse());
+    whatsapp.lists.get(label)!.chats = new Set([b, a]);
+    await tick(14_100);
+    expect(whatsapp.requests.map(r => r.type)).toEqual(['GET_LISTS']);
+    await tick(105_899);
+    // The eighth read belongs to the full comparison one millisecond later.
+    expect(whatsapp.requests).toHaveLength(7);
+    expect(read).not.toHaveBeenCalled();
+    expect(contacts).not.toHaveBeenCalled();
+    await tick(1);
+    expect(whatsapp.requests).toHaveLength(8);
+    expect(contacts).toHaveBeenCalledOnce();
+    expect(cloud.read).not.toHaveBeenCalled();
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it('groups bursts, limits reads and handles focus, chat switches and stop', async () => {
+    await start();
+    notify();
+    notify('UPDATE_LABEL_EVENT');
+    window.dispatchEvent(new Event('focus'));
+    await tick(4999);
+    expect(whatsapp.requests).toEqual([]);
+    await tick(1);
+    expect(whatsapp.requests).toHaveLength(1);
+    await tick(5000);
+    notify();
+    await tick(500);
+    notify();
+    await tick(499);
+    expect(whatsapp.requests).toHaveLength(1);
+    await tick(1);
+    expect(whatsapp.requests).toHaveLength(2);
+    await tick(5000);
+    notify('LISTS_FOCUS');
+    await tick(0);
+    expect(whatsapp.requests).toHaveLength(3);
+    await tick(5000);
+    window.dispatchEvent(new Event('focus'));
+    await tick(0);
+    expect(whatsapp.requests).toHaveLength(4);
+    notify();
+    links.stop();
+    window.dispatchEvent(new Event('focus'));
+    notify('LISTS_FOCUS');
+    await tick(150_000);
+    expect(whatsapp.requests).toHaveLength(4);
+  });
+
+  it('finds a silent addition, reads the cloud before editing and confirms a removal on schedule', async () => {
+    const label = await start();
+    const list = whatsapp.lists.get(label)!;
+    list.chats.add(c);
+    cloud.read.mockImplementationOnce(async () => {
+      expect(await tagged('VIP')).toEqual([a, b]);
+      return true;
+    });
+    await tick(14_100);
+    expect(await tagged('VIP')).toEqual([a, b, c]);
+    expect(cloud.read).toHaveBeenCalledOnce();
+    list.chats.delete(a);
+    notify();
+    await tick(5000);
+    await tick(29_999);
+    expect(await tagged('VIP')).toEqual([a, b, c]);
+    await tick(1100);
+    expect(await tagged('VIP')).toEqual([b, c]);
+    expect(cloud.read).toHaveBeenCalledTimes(2);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it('keeps the deadline of an edit made during a comparison', async () => {
+    const label = await start();
+    const list = customTagService.list;
+    whatsapp.isEditable = false;
+    notify();
+    vi.spyOn(customTagService, 'list').mockImplementationOnce(async () => {
+      await change(c, () => ['VIP']);
+      return list.call(customTagService);
+    });
+    await tick(5000);
+    expect(links.getView().isEditable).toBe(false);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    whatsapp.isEditable = true;
+    await tick(1000);
+    expect(whatsapp.members(label)).toEqual([a, b, c]);
+  });
+
+  it('uses only label memory while hidden until a label changes', async () => {
+    const label = await start();
+    vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    const contacts = vi.spyOn(contactService, 'list');
+    await tick(135_100);
+    expect(contacts).not.toHaveBeenCalled();
+    expect(whatsapp.requests.length).toBeGreaterThan(0);
+    whatsapp.lists.get(label)!.chats.add(c);
+    await tick(15_000);
+    expect(await tagged('VIP')).toEqual([a, b, c]);
+  });
+
+  it('rechecks a rename that was immediately reversed', async () => {
+    const label = await start();
+    await links.rename(await tagOf('VIP'), 'Gold');
+    await tick(1000);
+    expect(whatsapp.lists.get(label)!.name).toBe('Gold');
+    whatsapp.lists.get(label)!.name = 'VIP';
+    notify();
+    await tick(5000);
+    expect(await tagged('VIP')).toEqual([a, b]);
+  });
+
+  it('starts over after a list read times out and the same labels return', async () => {
+    await start();
+    const contacts = vi.spyOn(contactService, 'list');
+    whatsapp.silent = ['GET_LISTS'];
+    await tick(15_000);
+    expect(links.getView().isKnown).toBe(false);
+    whatsapp.silent = [];
+    await tick(15_000);
+    expect(contacts).toHaveBeenCalledOnce();
+    expect(links.getView().isKnown).toBe(true);
+  });
+
+  it.each(['isRead', 'read'] as const)('backs off failed cloud %s and reads both sides again on recovery', async stage => {
+    const label = await start();
+    const list = whatsapp.lists.get(label)!;
+    list.chats.add(c);
+    const check = vi.fn(async () => false);
+    cloud[stage] = check;
+    notify();
+    await tick(5000);
+    expect(check).toHaveBeenCalledOnce();
+    for (const wait of [15, 30, 60, 120, 240, 300, 300]) {
+      const count = check.mock.calls.length;
+      await tick(wait * 1000 - 1);
+      links.refresh();
+      await tick(0);
+      expect(check).toHaveBeenCalledTimes(count);
+      await tick(1);
+      links.refresh();
+      await tick(0);
+      expect(check).toHaveBeenCalledTimes(count + 1);
+      expect(await tagged('VIP')).toEqual([a, b]);
+    }
+    check.mockResolvedValue(true);
+    cloud.read = vi.fn(async () => { list.chats.delete(c); list.chats.add(people[3]); return true; });
+    await tick(300_000);
+    links.refresh();
+    await tick(0);
+    expect(await tagged('VIP')).toEqual([a, b, people[3]]);
+  });
+
+  it('keeps an overdue edit ahead of the next scheduled comparison', async () => {
+    const label = await start();
+    await change(c, () => ['VIP']);
+    later(1100);
+    (links as any).scheduleComparison(120_000);
+    await tick(1000);
+    expect(whatsapp.members(label)).toEqual([a, b, c]);
+  });
+
+  it('reads again after a write without repeating it', async () => {
+    const label = await start();
+    whatsapp.before = type => {
+      if (type === 'CHANGE_LIST') { notify(); notify(); notify('UPDATE_LABEL_EVENT'); }
+    };
+    await change(c, () => ['VIP']);
+    await tick(1000);
+    expect(whatsapp.members(label)).toEqual([a, b, c]);
+    const count = whatsapp.requests.length;
+    await tick(5000);
+    expect(whatsapp.requests).toHaveLength(count + 1);
+    await tick(60_000);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(cloud.read).toHaveBeenCalledOnce();
+  });
+});
+
+describe('a restart after a WhatsApp write had no effect', () => {
+  const restart = async () => {
+    links.stop();
+    invalidateContactCache();
+    whatsapp.page = 'reloaded';
+    whatsapp.refusal = null;
+    whatsapp.requests = [];
+    await reopen(0);
+  };
+
+  it.each([
+    { edit: 'adding', before: [a], after: [a, b], removed: [b], untagged: [] },
+    { edit: 'removing', before: [a, b], after: [a], removed: [], untagged: [b] },
+  ])('asks before changing either side after $edit a tag in WA Pro', async ({ before, after, removed, untagged }) => {
+    const { label, tag } = await linked(before);
+    links.start(cloud);
+    whatsapp.refusal = 'failed';
+    await change(b, () => after.includes(b) ? ['VIP'] : []);
+    await links.run();
+    expect(whatsapp.writes()).toEqual([{ type: 'CHANGE_LIST', payload: { expectedNumber: number, listId: label, add: removed, remove: untagged } }]);
+    expect(links.getView().links[tag.id!].isRefused).toBe(true);
+    expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value.members).toEqual(before);
+
+    await restart();
+    const editContact = vi.spyOn(contactService, 'updateCustomData');
+    await links.run();
+    for (const delay of [31_000, 120_000, 11 * 60_000]) {
+      later(delay);
+      await links.run();
+      expect(links.getView().links[tag.id!]).toMatchObject({ removed, untagged });
+      expect(await tagged('VIP')).toEqual(after);
+      expect(whatsapp.members(label)).toEqual(before);
+      expect(editContact).not.toHaveBeenCalled();
+      expect(whatsapp.writes()).toEqual([]);
+    }
+  });
+
+  it('warns when the label remains and keeps its disabled link across a restart', async () => {
+    links = tagLinks;
+    const { label, tag } = await linked([a]);
+    const remove = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('WPP', {
+      conn: { getMyUserId: () => number },
+      lists: { remove },
+      whatsapp: { LabelStore: { get: (id: string) => whatsapp.lists.has(id) && {
+        labelItemCollection: { _models: whatsapp.members(id).map(parentId => ({ parentId, parentType: 'Chat' })) },
+      } } },
+    });
+    const showAlert = vi.fn();
+    const panel = renderHook(() => useCustomTags(vi.fn(), showAlert, (key: string) => key));
+    try {
+      const now = Date.now();
+      vi.useRealTimers();
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now });
+      vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+        if (type !== 'DELETE_LIST') return whatsapp.request(type, payload);
+        const answer = deleteList(payload.listId);
+        await vi.advanceTimersByTimeAsync(3100);
+        return answer;
+      });
+      await act(async () => { await panel.result.current.deleteTag(tag, true); });
+      expect(remove).toHaveBeenCalledExactlyOnceWith(label);
+      expect(showAlert).toHaveBeenCalledExactlyOnceWith({ title: 'warning', message: 'ctLabelLeft', type: 'warning' });
+    } finally {
+      panel.unmount();
+      vi.unstubAllGlobals();
+      vi.mocked(whatsappService.request).mockImplementation(whatsapp.request);
+    }
+    const disabled = { on: false, labelId: label, name: 'VIP' };
+    expect(await linkOf(tag.id!)).toEqual(disabled);
+    whatsapp.lists.get(label)!.chats.add(b);
+    await restart();
+    await settle();
+    expect(await linkOf(tag.id!)).toEqual(disabled);
+    expect(await customTagService.list()).toEqual([]);
+    expect(await tagged('VIP')).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+});
+
+it('keeps only confirmed members through failed writes and asks after a restart', async () => {
+  const { label, tag } = await linked([a, b]);
+  await change(a, () => []);
+  await change(c, () => ['VIP']);
+  whatsapp.isDeaf = true;
+  await links.run();
+  expect(links.getView().links[tag.id!].isRefused).toBe(true);
+  expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value.members).toEqual([a, b]);
+  whatsapp.isDeaf = false;
+  whatsapp.requests = [];
+  links = new TagLinks();
+  await settle();
+  await settle();
+  expect(await tagged('VIP')).toEqual([b, c]);
+  expect(whatsapp.members(label)).toEqual([a, b]);
+  expect(whatsapp.writes()).toEqual([]);
+  expect(links.getView().links[tag.id!]).toMatchObject({ removed: [c], untagged: [a] });
+});
+
+it('asks again after a reload even when a previous page had already seen a removal', async () => {
+  const { tag, label } = await linked([a, b]);
+  whatsapp.lists.get(label)!.chats.delete(a);
+  await links.run();
+  later(31_000);
+  whatsapp.page = 'next';
+  await links.run();
+  expect(links.getView().links[tag.id!].removed).toEqual([]);
+  event('remove', a, label);
+  later(30_000);
+  await links.run();
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  expect(await tagged('VIP')).toEqual([a, b]);
+});
+
+describe('confirming label changes', () => {
+  const saved = async (tag: any) => (await db.settings.get(`tagLinkState:${tag.id}`))?.value;
+  it.each([a, 'a@lid'])('asks if either linked chat was deleted after seeing the label on %s', async carrier => {
+    whatsapp.linked = { [a]: 'a@lid', 'a@lid': a };
+    whatsapp.chats.add('a@lid');
+    const { tag, label } = await linked([a, b]);
+    const chats = whatsapp.lists.get(label)!.chats;
+    chats.delete(a);
+    chats.add(carrier);
+    await links.run();
+    later(100);
+    whatsapp.removedChats['a@lid'] = Date.now();
+    whatsapp.chats.delete('a@lid');
+    chats.delete(carrier);
+    event('remove', carrier, label);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  });
+
+  it('starts the confirmation over after an unreadable collection', async () => {
+    const { tag, label } = await linked([a, b]);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    const before = await saved(tag);
+    const request = vi.mocked(whatsappService.request);
+    request.mockImplementation(async (type, payload) => {
+      const answer = await whatsapp.request(type, payload);
+      if (type === 'GET_LISTS') Object.assign(answer.lists[0], { unreadable: true, chats: [] });
+      return answer;
+    });
+    later(31_000);
+    await settle();
+    expect(await saved(tag)).toEqual(before);
+    request.mockImplementation(whatsapp.request);
+    await links.run();
+    later(29_999);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    later(1);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([b]);
+  });
+
+  it.each(['none', 'other chat', 'matching', 'cancelled'])('requires the last chat removal when a label empties: %s', async kind => {
+    const { tag, label } = await linked([a]);
+    whatsapp.lists.get(label)!.chats.clear();
+    if (kind !== 'none') event('remove', kind === 'other chat' ? b : a, label);
+    if (kind === 'cancelled') event('add', a, label);
+    await links.run();
+    later(29_999);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a]);
+    later(1);
+    await links.run();
+    expect(await tagged('VIP')).toEqual(kind === 'matching' ? [] : [a]);
+    expect(links.getView().links[tag.id!].removed).toEqual(kind === 'matching' ? [] : [a]);
+  });
+
+  it.each(['removed', 'untagged'] as const)('keeps the last unanswered member of a mass removal: %s', async side => {
+    const { tag, label } = await linked([a, b, c]);
+    const chats = whatsapp.lists.get(label)!.chats;
+    if (side === 'removed') chats.clear();
+    else for (const id of [a, b, c]) await change(id, () => []);
+    await settle();
+    expect(links.getView().links[tag.id!][side]).toEqual([a, b, c]);
+    expect((await saved(tag)).asked).toEqual([a, b, c]);
+    for (const id of [b, c]) {
+      if (side === 'removed') chats.add(id);
+      else await change(id, () => ['VIP']);
+    }
+    await settle();
+    expect((await saved(tag)).asked).toEqual([a]);
+    await reopen(0);
+    await settle();
+    expect(links.getView().links[tag.id!][side]).toEqual([a]);
+    expect(whatsapp.writes()).toEqual([]);
+    await links.apply(tag.id!, side, [a]);
+    await settle();
+    expect(await tagged('VIP')).toEqual([b, c]);
+    expect(whatsapp.members(label)).toEqual([b, c]);
+    expect((await saved(tag)).asked).toBeUndefined();
+  });
+
+  it('asks about a late removal after the tag was given back', async () => {
+    const { tag, label } = await linked([a, b]);
+    links.start(cloud);
+    whatsapp.silent = ['CHANGE_LIST'];
+    await change(a, () => []);
+    await links.run();
+    whatsapp.silent = [];
+    await change(a, () => ['VIP']);
+    later(1000);
+    await links.run();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    event('remove', a, label);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  });
+
+  it('keeps the disabled link when the label disappears before a deletion', async () => {
+    const { tag, label } = await linked([a]);
+    whatsapp.lists.delete(label);
+    expect(await links.remove(tag, true)).toMatchObject({ isLabelLeft: true });
+    whatsapp.add('VIP', [a], label);
+    await reopen(0);
+    await settle();
+    expect(await customTagService.list()).toEqual([]);
+    expect(await linkOf(tag.id!)).toEqual({ on: false, labelId: label, name: 'VIP' });
+  });
+
+  it.each([true, false])('reconciles a timed out creation without another create, same people: %s', async same => {
+    const tag = await customTagService.create({ name: 'Café' });
+    await change(a, () => ['Café']);
+    whatsapp.silent = ['CREATE_LIST'];
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    expect(whatsapp.requests.at(-1)!.type).toBe('GET_LISTS');
+    whatsapp.silent = [];
+    await reopen(0);
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    const label = whatsapp.add('Cafe\u0301', [same ? a : b]);
+    await links.setLinked(tag, true);
+    expect(whatsapp.writes().map(r => r.type)).toEqual(['CREATE_LIST']);
+    if (same) expect(await linkOf(tag.id!)).toMatchObject({ on: true, labelId: label });
+    else expect(links.getView().links[tag.id!].twin).toMatchObject({ here: 1, there: 1, both: 0 });
+  });
+
+  it.each(['off', 'mark', 'label', 'interrupted'])('checks the link between batches and saves only confirmed chats: %s', async kind => {
+    const { tag, label } = await linked([a]);
+    for (let n = 0; n < 53; n++) {
+      const id = `m${n}@c.us`;
+      whatsapp.chats.add(id);
+      await person(id, ['VIP']);
+    }
+    invalidateContactCache();
+    const former = await linkOf(tag.id!);
+    whatsapp.before = async type => {
+      if (type !== 'CHANGE_LIST') return;
+      if (kind === 'interrupted') {
+        if (whatsapp.writes().length === 2) whatsapp.silent = [type];
+      } else {
+        const change = kind === 'off' ? { on: false } : kind === 'label' ? { labelId: 'other' } : { mark: 'new' };
+        await db.settings.update(`tagLink:${number}:${tag.id}`, { value: { ...former, ...change } });
+      }
+    };
+    await links.run();
+    expect(whatsapp.writes()).toHaveLength(kind === 'interrupted' ? 2 : 1);
+    expect(whatsapp.members(label)).toHaveLength(51);
+    expect((await saved(tag)).members).toEqual(kind === 'interrupted' ? whatsapp.members(label) : [a]);
+    expect(whatsapp.writes()[0].payload.expectedNumber).toBe(number);
+  });
+
+  it('keeps each pair of chats together and confirms only complete pairs', async () => {
+    const ids = Array.from({ length: 26 }, (_, n) => `p${n}@c.us`);
+    const pair = (id: string) => [id, id.replace('@c.us', '@lid')];
+    for (const id of ids) {
+      await person(id);
+      const [, lid] = pair(id);
+      whatsapp.linked[id] = lid;
+      whatsapp.linked[lid] = id;
+      pair(id).forEach(chat => whatsapp.chats.add(chat));
+    }
+    invalidateContactCache();
+    const label = whatsapp.add('VIP', [a, ...ids.flatMap(pair)]);
+    await links.run();
+    const tag = await tagOf('VIP');
+    links.start(cloud);
+    for (const id of ids) await change(id, () => []);
+    let partial = '';
+    whatsapp.before = type => {
+      if (type === 'CHANGE_LIST' && whatsapp.writes().length === 2) partial = whatsapp.requests.at(-1)!.payload.remove.at(-1);
+    };
+    vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+      const response = await whatsapp.request(type, payload);
+      if (type === 'CHANGE_LIST' && partial) {
+        whatsapp.lists.get(label)!.chats.add(partial);
+        response.changed = response.changed.filter((id: string) => id !== partial);
+      }
+      return response;
+    });
+    await links.run();
+    const parts = whatsapp.writes().map(r => r.payload.remove);
+    expect(parts.map(ids => ids.length)).toEqual([50, 2]);
+    expect(parts[1][0].split('@')[0]).toBe(partial.split('@')[0]);
+    expect((await saved(tag)).members).toEqual([a, partial.replace('@lid', '@c.us')].sort());
+    expect(links.getView().links[tag.id!].isRefused).toBe(true);
+  });
+});
+
+it('asks if the last chat was deleted or its previous linked ID is no longer listed', async () => {
+  whatsapp.linked = { [a]: 'a@lid', 'a@lid': a };
+  whatsapp.chats.add('a@lid');
+  const { tag, label } = await linked([a, b, c]);
+  later(1000);
+  for (const id of ['a@lid', b]) {
+    whatsapp.chats.delete(id);
+    whatsapp.removedChats[id] = Date.now();
+  }
+  whatsapp.linked = {};
+  whatsapp.lists.get(label)!.chats = new Set([c]);
+  await settle();
+  expect(await tagged('VIP')).toEqual([a, b, c]);
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  whatsapp.chats.add(b);
+  await settle();
+  expect(links.getView().links[tag.id!].removed.sort()).toEqual([a, b]);
+});
+
+it('checks the cloud before deleting the tag together with its label', async () => {
+  const { tag, label } = await linked([a]);
+  cloud.read.mockResolvedValue(false);
+  await expect(links.remove(tag, true)).rejects.toMatchObject({ problem: 'notSaved' });
+  expect(await linkOf(tag.id!)).toMatchObject({ on: true, labelId: label });
+  expect(await tagged('VIP')).toEqual([a]);
+  expect(whatsapp.writes()).toEqual([]);
+});
+
+it('recovers a creation already visible when the reply is lost and asks before joining different people', async () => {
+  const tag = await customTagService.create({ name: 'VIP' });
+  await change(a, () => ['VIP']);
+  whatsapp.silent = ['CREATE_LIST'];
+  whatsapp.before = type => { if (type === 'CREATE_LIST') whatsapp.add('VIP', [b]); };
+  await links.setLinked(tag, true);
+  expect(links.getView().links[tag.id!].twin).toMatchObject({ here: 1, there: 1, both: 0 });
+  expect(await linkOf(tag.id!)).toBeUndefined();
+  await links.setLinked(tag, true, true);
+  expect(whatsapp.writes().map(r => r.type)).toEqual(['CREATE_LIST', 'CHANGE_LIST']);
+  expect(whatsapp.members('1')).toEqual([a, b]);
+});
+
+it('stops a large change when the WhatsApp number changes after the first part', async () => {
+  const { label } = await linked([a]);
+  for (let n = 0; n < 51; n++) {
+    const id = `p${n}@c.us`;
+    whatsapp.chats.add(id);
+    await person(id, ['VIP']);
+  }
+  invalidateContactCache();
+  whatsapp.before = type => { if (type === 'CHANGE_LIST') setOpenNumber('other@c.us'); };
+  await links.run();
+  expect(whatsapp.writes()).toHaveLength(1);
+  expect(whatsapp.writes()[0].payload.expectedNumber).toBe(number);
+  expect(whatsapp.members(label)).toHaveLength(51);
+});
+
+it('releases a pending creation after a background read finds the label', async () => {
+  const tag = await customTagService.create({ name: 'VIP' });
+  whatsapp.silent = ['CREATE_LIST'];
+  await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+  whatsapp.silent = [];
+  const label = whatsapp.add('VIP', [a]);
+  await links.run();
+  expect(await linkOf(tag.id!)).toMatchObject({ on: true, labelId: label });
+  whatsapp.lists.delete(label);
+  await settle();
+  expect(await linkOf(tag.id!)).toEqual({ on: false });
+  await links.setLinked(tag, true);
+  expect(whatsapp.lists.size).toBe(1);
+  expect(whatsapp.members('2')).toEqual([a]);
+});
+
+it('never applies a change when the link is switched off during cloud recovery', async () => {
+  const { tag, label } = await linked([a]);
+  links.start(cloud);
+  cloud.isRead = vi.fn(async () => false);
+  await change(b, () => ['VIP']);
+  await links.run();
+  for (let i = 0; i < 3; i++) {
+    later(3000);
+    await (links as any).follow('unread', 'probe');
+  }
+  expect(cloud.isRead).toHaveBeenCalledOnce();
+  cloud.isRead = async () => true;
+  cloud.read.mockImplementationOnce(async () => {
+    await db.settings.update(`tagLink:${number}:${tag.id}`, { value: { on: false, labelId: label } });
+    return true;
+  });
+  later(6000);
+  await (links as any).follow('unread', 'probe');
+  expect(links.getView().links[tag.id!]?.on).toBeFalsy();
+  expect(whatsapp.writes()).toEqual([]);
+  expect(whatsapp.members(label)).toEqual([a]);
+});
+
+it('remembers a deleted carrier even while the other chat still has the label', async () => {
+  const lid = 'a@lid';
+  whatsapp.linked = { [a]: lid, [lid]: a };
+  whatsapp.chats.add(lid);
+  const label = whatsapp.add('VIP', [a, lid, b]);
+  await links.run();
+  const tag = await tagOf('VIP');
+  later(1000);
+  whatsapp.removedChats[lid] = Date.now();
+  whatsapp.chats.delete(lid);
+  later(1000);
+  await links.run();
+  whatsapp.lists.get(label)!.chats.delete(a);
+  event('remove', a, label);
+  await settle();
+  expect(await tagged('VIP')).toEqual([a, b]);
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+});
+
+describe('reconciling observations and unfinished writes', () => {
+  const saved = (id: string) => dbUtils.getSetting(`tagLinkState:${id}`, null);
+  const unreadable = (label: string) => {
+    vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+      const answer = await whatsapp.request(type, payload);
+      if (type === 'GET_LISTS') Object.assign(answer.lists.find((item: any) => item.id === label), { unreadable: true, chats: [] });
+      return answer;
+    });
+  };
+
+  it.each(['quick readings', 'restored before removal', 'deleted during work'])('uses the observation time after a slow write: %s', async scenario => {
+    await linked([c], 'First');
+    const { label, tag } = await linked([a, b]);
+    const members = whatsapp.lists.get(label)!.chats;
+    const deleted = scenario === 'deleted during work';
+    if (!deleted) {
+      members.delete(a);
+      await links.run();
+    }
+    later(scenario === 'restored before removal' ? 31_000 : 1000);
+    await change(c, tags => tags.filter(t => t !== 'First'));
+    await change(people[3], () => ['First']);
+    whatsapp.before = type => {
+      if (type !== 'CHANGE_LIST') return;
+      if (deleted) {
+        whatsapp.removedChats[a] = Date.now() + 500;
+        members.delete(a);
+      }
+      if (scenario === 'restored before removal') members.add(a);
+      later(31_000);
+    };
+    await links.run();
+    expect(whatsapp.writes().some(r => r.type === 'CHANGE_LIST')).toBe(true);
+    if (deleted) {
+      await settle();
+      expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    }
+    expect(await tagged('VIP')).toEqual([a, b]);
+  });
+
+  it.each(['add', 'remove'])('checks the link before every contact change: %s', async kind => {
+    const { label, tag } = await linked(kind === 'add' ? [c] : [a, b, c]);
+    whatsapp.lists.get(label)!.chats = new Set(kind === 'add' ? [a, b, c] : [c]);
+    const update = contactService.updateCustomData;
+    const edit = vi.spyOn(contactService, 'updateCustomData').mockImplementation(async (...args) => {
+      await update.apply(contactService, args);
+      await db.settings.update(`tagLink:${number}:${tag.id}`, { value: { on: false, labelId: label } });
+    });
+    await settle();
+    expect(edit).toHaveBeenCalledOnce();
+  });
+
+  it.each(['cloud failure', 'manual', 'failed read'])('a gap restarts the observation interval: %s', async kind => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    later(20_000);
+    if (kind === 'failed read') whatsapp.isLoaded = false;
+    else unreadable(label);
+    if (kind === 'cloud failure') {
+      whatsapp.add('Another', [c]);
+      cloud.read.mockResolvedValueOnce(false);
+      await links.run();
+    } else if (kind === 'manual') {
+      await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    } else await links.run();
+    whatsapp.isLoaded = true;
+    vi.mocked(whatsappService.request).mockImplementation(whatsapp.request);
+    later(16_000);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    later(30_000);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([b]);
+  });
+
+  it('records an outstanding removal before dispatch and recognises it after restart', async () => {
+    const { tag, label } = await linked([a, b]);
+    links.start(cloud);
+    await change(a, () => []);
+    let pending;
+    whatsapp.before = async type => {
+      if (type === 'CHANGE_LIST') {
+        pending = (await saved(tag.id!))?.pending;
+        await change(a, () => ['VIP']);
+        setOpenNumber('other@c.us');
+      }
+    };
+    whatsapp.silent = ['CHANGE_LIST'];
+    await links.run();
+    links.stop();
+    expect(pending).toEqual({ [a]: false });
+    whatsapp.before = () => {};
+    whatsapp.silent = [];
+    setOpenNumber(number);
+    await reopen(0);
+    await links.run();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  });
+
+  it('retains the deleted tag link when the label disappears briefly after deletion', async () => {
+    const { tag, label } = await linked([a, b]);
+    await links.remove(tag, true);
+    await reopen(0);
+    await links.run();
+    later(5000);
+    whatsapp.add('VIP', [a, b], label);
+    await settle();
+    expect(await linkOf(tag.id!)).toMatchObject({ on: false, labelId: label });
+    expect(await customTagService.list()).toEqual([]);
+    expect(await tagged('VIP')).toEqual([]);
+  });
+
+  it('waits twice for remote removals but applies an explicit local removal immediately', async () => {
+    const { label } = await linked([a, b, c]);
+    await change(a, () => []);
+    await links.run();
+    expect(whatsapp.writes()).toEqual([]);
+    later(5000);
+    await change(a, () => ['VIP']);
+    await links.run();
+    await change(a, () => []);
+    await links.run();
+    later(29_999);
+    await links.run();
+    expect(whatsapp.writes()).toEqual([]);
+    later(1);
+    await links.run();
+    expect(whatsapp.members(label)).toEqual([b, c]);
+    links.start(cloud);
+    await change(b, () => []);
+    await links.run();
+    expect(whatsapp.members(label)).toEqual([c]);
+  });
+
+  it('does not undo a newer rename when the old one arrives late', async () => {
+    const { tag, label } = await linked([a, b]);
+    await links.rename(tag, 'Gold');
+    whatsapp.silent = ['RENAME_LIST'];
+    await links.run();
+    await links.rename(await tagOf('Gold'), 'VIP');
+    await reopen(0);
+    await links.run();
+    whatsapp.silent = [];
+    whatsapp.lists.get(label)!.name = 'Gold';
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.lists.get(label)!.name).toBe('VIP');
+  });
+
+  it('keeps later switches on after a timeout', async () => {
+    await linked([a], 'First');
+    const { tag } = await linked([a], 'Second');
+    const view = links.getView().links[tag.id!];
+    whatsapp.silent = ['CHANGE_LIST'];
+    await change(b, () => ['First']);
+    await links.run();
+    expect(links.getView().links[tag.id!]).toEqual(view);
+  });
+
+  it('checks the cloud before asking a mass removal question', async () => {
+    const { tag, label } = await linked([a, b, c]);
+    whatsapp.lists.get(label)!.chats.clear();
+    cloud.read.mockImplementationOnce(async () => {
+      for (const id of [a, b, c]) await change(id, () => []);
+      return true;
+    });
+    await links.run();
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
+    expect((await saved(tag.id!)).asked).toBeUndefined();
+  });
+
+  it.each([true, false])('keeps a decision for the only linked chat until it comes back, restart: %s', async restart => {
+    const lid = 'a@lid';
+    whatsapp.chats.delete(a);
+    whatsapp.chats.add(lid);
+    const ids = { [a]: lid, [lid]: a };
+    whatsapp.linked = ids;
+    const label = whatsapp.add('VIP', [lid, b]);
+    await links.run();
+    const tag = await tagOf('VIP');
+    later(10);
+    whatsapp.removedChats[lid] = Date.now();
+    whatsapp.lists.get(label)!.chats.delete(lid);
+    await settle();
+    whatsapp.chats.delete(lid);
+    whatsapp.linked = {};
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    await links.undo(tag.id!, 'removed');
+    if (restart) await reopen(0);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
+    whatsapp.linked = ids;
+    whatsapp.chats.add(lid);
+    await settle();
+    expect(whatsapp.members(label)).toEqual([lid, b].sort());
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
+    expect(whatsapp.writes()).toHaveLength(1);
+  });
+
+  it('does not ask again after an answer for a missing phone chat', async () => {
+    const { label, tag } = await linked([a, b]);
+    later(100);
+    whatsapp.removedChats[a] = Date.now();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    whatsapp.chats.delete(a);
+    await settle();
+    await links.undo(tag.id!, 'removed');
+    await reopen(0);
+    whatsapp.chats.add(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+
+  it('shows a saved question on the first reading after another restart', async () => {
+    const { tag } = await linked([a]);
+    await change(b, () => ['VIP']);
+    await reopen(0);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([b]);
+    await reopen(0);
+    await links.run();
+    expect(links.getView().links[tag.id!].removed).toEqual([b]);
+  });
+
+  it('shows the current switch when the former twin is now linked but unreadable', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    await change(a, () => ['VIP']);
+    const label = whatsapp.add('VIP', [b]);
+    await links.run();
+    expect(links.getView().links[tag.id!].twin).toBeDefined();
+    await db.settings.put({ key: `tagLink:${number}:${tag.id}`, value: { on: true, labelId: label } } as any);
+    unreadable(label);
+    await links.run();
+    expect(links.getView().links[tag.id!].on).toBe(true);
+    expect(links.getView().links[tag.id!].twin).toBeUndefined();
+  });
+
+  it('allows one retry after ten minutes and two complete readings thirty seconds apart', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    whatsapp.silent = ['CREATE_LIST'];
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    whatsapp.silent = [];
+    later(599_999);
+    await reopen(0);
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    later(1);
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    later(29_999);
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    expect(whatsapp.writes()).toHaveLength(1);
+    later(1);
+    await links.setLinked(tag, true);
+    expect(whatsapp.writes()).toHaveLength(2);
+    expect(whatsapp.lists.size).toBe(1);
+  });
+
+  it('clears the creation note when stopped before sending', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    const settings = getCurrentDatabase().settings;
+    const put = settings.put.bind(settings);
+    vi.spyOn(settings, 'put').mockImplementation(async row => {
+      const result = await put(row);
+      if (row.key.startsWith('tagLinkState:create:')) setCover('CONNECTING');
+      return result;
+    });
+    await expect(links.setLinked(tag, true)).rejects.toThrow();
+    setCover(null);
+    expect(whatsapp.writes()).toEqual([]);
+    expect(await db.settings.where('key').startsWith('tagLinkState:create:').count()).toBe(0);
+  });
+});
+
+it('keeps a confirmed choice to remove a label if the first attempt times out', async () => {
+  const { tag, label } = await linked([a, b]);
+  await change(a, () => []);
+  await reopen(0);
+  await settle();
+  expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+  whatsapp.silent = ['CHANGE_LIST'];
+  await links.apply(tag.id!, 'untagged', [a]);
+  await reopen(0);
+  whatsapp.silent = [];
+  await settle();
+  expect(links.getView().links[tag.id!].untagged).toEqual([]);
+  expect(whatsapp.members(label)).toEqual([b]);
+});
+
+it('does not remove a label if a contact regained its tag during another write', async () => {
+  await linked([c], 'First');
+  const { label } = await linked([a, b]);
+  await change(a, () => []);
+  await links.run();
+  later(31_000);
+  await change(people[3], () => ['First']);
+  whatsapp.before = async type => {
+    if (type === 'CHANGE_LIST' && whatsapp.requests.at(-1)!.payload.listId !== label) await change(a, () => ['VIP']);
+  };
+  await links.run();
+  expect(whatsapp.members(label)).toEqual([a, b]);
+  expect(whatsapp.writes().some(r => r.payload.listId === label)).toBe(false);
+});
+
+it('ignores exact removal details from another page or number', async () => {
+  const { label, tag } = await linked([a]);
+  whatsapp.lists.get(label)!.chats.clear();
+  for (const details of [{ number: 'other', page: whatsapp.page }, { number, page: 'old' }]) {
+    (links as any).onLabelEvent({ payload: { type: 'remove', chatId: a, labelIds: [label], ...details } });
+  }
+  await settle();
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  expect(await tagged('VIP')).toEqual([a]);
+});
+
+describe('checking each tag change at the time of the write', () => {
+  const state = (tag: any) => dbUtils.getSetting(`tagLinkState:${tag.id}`, null);
+  it.each(['waiting', 'answered', 'in flight'])('keeps the decision while a labelled chat is missing: %s', async stage => {
+    const { tag, label } = await linked([a, b]);
+    await change(a, () => []);
+    await reopen(0);
+    await settle();
+    expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+    if (stage === 'in flight') {
+      whatsapp.silent = ['CHANGE_LIST'];
+      await links.apply(tag.id!, 'untagged', [a]);
+    }
+    whatsapp.chats.delete(a);
+    if (stage === 'answered') await links.apply(tag.id!, 'untagged', [a]);
+    await reopen(0);
+    await settle();
+    if (stage === 'waiting') {
+      expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+      expect((await state(tag)).asked).toEqual([a]);
+    } else expect((await state(tag)).answers?.[a]).toBe('unlabel');
+    if (stage === 'in flight') expect((await state(tag)).pending?.[a]).toBe(false);
+    whatsapp.silent = [];
+    whatsapp.chats.add(a);
+    await settle();
+    expect(await tagged('VIP')).toEqual([b]);
+    expect(whatsapp.members(label)).toEqual(stage === 'waiting' ? [a, b] : [b]);
+  });
+
+  it('shows the saved missing chat question after the page reloads', async () => {
+    const { tag, label } = await linked([a, b]);
+    whatsapp.removedChats[a] = Date.now() + 1;
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    whatsapp.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    whatsapp.removedChats = {};
+    whatsapp.page = 'reloaded';
+    await reopen(0);
+    await links.run();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  });
+
+  it.each(['final label read', 'contact write'])('preserves a second tag added during the %s', async moment => {
+    const { label } = await linked([a, b]);
+    await customTagService.create({ name: 'Blue' });
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    later(31_000);
+    const blue = async () => {
+      await db.contacts.update(a, { 'customData.customTags': ['VIP', 'Blue'] } as any);
+      invalidateContactCache();
+    };
+    let reads = 0;
+    if (moment === 'final label read') whatsapp.before = async type => { if (type === 'GET_LISTS' && ++reads === 3) await blue(); };
+    else {
+      const update = contactService.updateCustomData;
+      vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+        await blue();
+        return update.apply(contactService, args);
+      });
+    }
+    await links.run();
+    await settle();
+    expect(await tagged('Blue')).toEqual([a]);
+    expect(await tagged('VIP')).toEqual([b]);
+  });
+
+  it('does not record a deleted contact as a confirmed member', async () => {
+    const { tag, label } = await linked([a]);
+    whatsapp.lists.get(label)!.chats.add(b);
+    const update = contactService.updateCustomData;
+    vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+      await db.contacts.delete(b);
+      invalidateContactCache();
+      return update.apply(contactService, args);
+    });
+    await links.run();
+    expect((await state(tag)).members).toEqual([a]);
+    expect(await contactService.get(b)).toBeNull();
+  });
+
+  it('skips a label addition withdrawn during the first batch', async () => {
+    const { label } = await linked([a]);
+    const ids = Array.from({ length: 51 }, (_, n) => `p${100 + n}@c.us`);
+    for (const id of ids) { await person(id, ['VIP']); whatsapp.chats.add(id); }
+    invalidateContactCache();
+    whatsapp.before = async type => {
+      if (type === 'CHANGE_LIST' && whatsapp.writes().length === 1) await change(ids[50], () => []);
+    };
+    await links.run();
+    expect(whatsapp.members(label)).toEqual([a, ...ids.slice(0, 50)]);
+    expect(whatsapp.writes()).toHaveLength(1);
+  });
+
+  it('skips a tag addition withdrawn in WhatsApp during another write', async () => {
+    await linked([a], 'First');
+    const { tag, label } = await linked([a], 'Second');
+    await change(b, () => ['First']);
+    whatsapp.lists.get(label)!.chats.add(c);
+    whatsapp.before = type => { if (type === 'CHANGE_LIST') whatsapp.lists.get(label)!.chats.delete(c); };
+    await links.run();
+    expect(await tagged('Second')).toEqual([a]);
+    expect((await state(tag)).members).toEqual([a]);
+  });
+
+  it('checks that a removed tag is still absent after the last WhatsApp read', async () => {
+    const { label } = await linked([a, b]);
+    links.start(cloud);
+    await change(a, () => []);
+    let count = 0;
+    whatsapp.before = async type => {
+      if (type === 'GET_LISTS' && ++count === 3) await change(a, () => ['VIP']);
+    };
+    await links.run();
+    expect(count).toBeGreaterThanOrEqual(3);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it('stops the second batch as soon as the local switch goes off', async () => {
+    const { tag } = await linked([a]);
+    for (let i = 0; i < 51; i++) { const id = `q${i}@c.us`; await person(id, ['VIP']); whatsapp.chats.add(id); }
+    invalidateContactCache();
+    let off: Promise<void> | undefined;
+    whatsapp.before = type => { if (type === 'CHANGE_LIST') off ??= links.setLinked(tag, false); };
+    await links.run();
+    await off;
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(await linkOf(tag.id!)).toMatchObject({ on: false });
+  });
+
+  it('finishes the local rename after unlinking', async () => {
+    const { tag, label } = await linked([a, b, c]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    const update = contactService.updateCustomData;
+    vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+      await update.apply(contactService, args);
+      await db.settings.update(`tagLink:${number}:${tag.id}`, { value: { on: false, name: 'Gold', labelId: label } });
+    });
+    await links.run();
+    expect(await tagged('Gold')).toEqual([a, b, c]);
+    await reopen(0);
+    await settle();
+    expect(await tagged('Gold')).toEqual([a, b, c]);
+    expect(await tagged('VIP')).toEqual([]);
+    expect((await customTagService.get(tag.id!))!.name).toBe('Gold');
+    expect((await linkOf(tag.id!)).on).toBe(false);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it('stops deletion if the cloud changed the tag name', async () => {
+    const { tag, label } = await linked([a]);
+    cloud.read.mockImplementationOnce(async () => {
+      await db.customTags.update(tag.id!, { name: 'Gold' });
+      await change(a, () => ['Gold']);
+      return true;
+    });
+    await expect(links.remove(tag, true)).rejects.toMatchObject({ problem: 'renamed' });
+    expect((await customTagService.get(tag.id!))!.name).toBe('Gold');
+    expect(await tagged('Gold')).toEqual([a]);
+    expect(whatsapp.members(label)).toEqual([a]);
+  });
+
+  it('backs off a stalled rename without delaying the next tag on restart', async () => {
+    const { tag } = await linked([a], 'First');
+    const second = await linked([a], 'Second');
+    await links.rename(tag, 'New');
+    await reopen(0);
+    whatsapp.silent = ['RENAME_LIST'];
+    whatsapp.lists.get(second.label)!.chats.add(c);
+    await links.run();
+    expect(links.getView().links[second.tag.id!].on).toBe(true);
+    expect(await tagged('Second')).toEqual([a, c]);
+    for (const delay of [15_000, 30_000, 60_000]) {
+      const count = whatsapp.writes().length;
+      later(delay - 1);
+      await links.run();
+      expect(whatsapp.writes()).toHaveLength(count);
+      expect(links.getView().links[tag.id!].isPending).toBe(true);
+      later(1);
+      await links.run();
+      expect(whatsapp.writes()).toHaveLength(count + 1);
+    }
+  });
+
+  it('keeps a pending warning and isolates a stalled membership change', async () => {
+    const first = await linked([a], 'One');
+    const second = await linked([a], 'Two');
+    whatsapp.silent = ['CHANGE_LIST'];
+    await change(b, () => ['One']);
+    whatsapp.lists.get(second.label)!.chats.add(c);
+    await links.run();
+    expect(await tagged('Two')).toEqual([a, c]);
+    for (const ms of [15_000, 30_000, 60_000, 1000]) { later(ms); await links.run(); }
+    expect(links.getView().links[first.tag.id!].isPending).toBe(true);
+    expect((await state(first.tag)).pending[b]).toBe(true);
+  });
+
+  it('keeps the failed final read visible', async () => {
+    const { label } = await linked([a, b]);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    later(31_000);
+    let count = 0;
+    whatsapp.before = type => { if (type === 'GET_LISTS' && ++count === 3) whatsapp.isLoaded = false; };
+    await links.run();
+    expect(links.getView().isKnown).toBe(false);
+    expect(await tagged('VIP')).toEqual([a, b]);
+  });
+
+  it('does not clear a timed out creation for a briefly visible twin', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    await change(a, () => ['VIP']);
+    whatsapp.silent = ['CREATE_LIST'];
+    await expect(links.setLinked(tag, true)).rejects.toThrow();
+    whatsapp.silent = [];
+    const label = whatsapp.add('VIP', [b]);
+    await links.setLinked(tag, true);
+    expect(links.getView().links[tag.id!].twin).toBeDefined();
+    await links.run();
+    whatsapp.lists.delete(label);
+    later(5000);
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ creationPending: true });
+    expect(whatsapp.writes()).toHaveLength(1);
+  });
+
+  it('never carries an expiry observation to a database opened mid-read', async () => {
+    const key = `tagLinkState:create:${number}:VIP`;
+    await dbUtils.setSetting(key, { at: Date.now() - 700_000 });
+    const current = getCurrentDatabase();
+    const read = current.settings.toArray.bind(current.settings);
+    vi.spyOn(current.settings, 'toArray').mockImplementationOnce(async () => {
+      const rows = await read();
+      switchUserDatabase('tag-links-2');
+      invalidateContactCache();
+      return rows;
+    });
+    try {
+      await links.run();
+      expect(await db.settings.get(key)).toBeUndefined();
+    } finally {
+      await db.settings.delete(key);
+      switchUserDatabase('tag-links');
+      invalidateContactCache();
+    }
+  });
+
+  it('needs removal reports for both linked chats that carried the last label', async () => {
+    whatsapp.chats.add('a@lid');
+    whatsapp.linked = { [a]: 'a@lid', 'a@lid': a };
+    const label = whatsapp.add('VIP', [a, 'a@lid']);
+    await links.run();
+    whatsapp.lists.get(label)!.chats.clear();
+    event('remove', a, label);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a]);
+    expect(links.getView().links[(await tagOf('VIP')).id!].removed).toEqual([a]);
+  });
+});
+
+it('asks before undoing an unconfirmed addition after a rename', async () => {
+  const { label, tag } = await linked([a, b]);
+  links.start(cloud);
+  whatsapp.lists.get(label)!.chats.delete(a);
+  await change(a, () => []);
+  await change(a, () => ['VIP']);
+  whatsapp.silent = ['CHANGE_LIST'];
+  await links.run();
+  expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value.pending[a]).toBe(true);
+  whatsapp.silent = [];
+  later(31_000);
+  await links.rename(tag, 'Gold');
+  await settle();
+  expect(await tagged('Gold')).toEqual([a, b]);
+  expect(whatsapp.members(label)).toEqual([b]);
+  expect(links.getView().links[tag.id!].removed).toEqual([a]);
+});
+
+it.each(['tag', 'untag', 'label', 'unlabel'])('waits for the pending chat before an automatic %s', async action => {
+  const adding = action === 'untag' || action === 'unlabel';
+  const other = 'a@lid';
+  whatsapp.chats.add(other);
+  whatsapp.linked = { [a]: other, [other]: a };
+  const { tag, label } = await linked([b]);
+  const chats = whatsapp.lists.get(label)!.chats;
+  links.start(cloud);
+  if (!adding) {
+    chats.add(a);
+    await change(a, () => ['VIP']);
+  }
+  await change(a, () => adding ? ['VIP'] : []);
+  whatsapp.silent = ['CHANGE_LIST'];
+  await links.run();
+  links.stop();
+  const state = async () => (await db.settings.get(`tagLinkState:${tag.id}`))!.value;
+  expect((await state()).pending[a]).toBe(adding);
+  whatsapp.silent = [];
+  whatsapp.requests = [];
+  whatsapp.chats.delete(a);
+  chats.delete(a);
+  if (adding) chats.add(other);
+  await reopen(0);
+  await links.run();
+  expect((await state()).pending[a]).toBe(adding);
+
+  // Only the other chat can be read when one side changes again.
+  if (action === 'tag') chats.add(other);
+  else if (action === 'untag') chats.delete(other);
+  else await change(a, () => adding ? [] : ['VIP']);
+  later(31_000);
+  await settle();
+  expect(await tagged('VIP')).toEqual(action === 'untag' || action === 'label' ? [a, b] : [b]);
+  expect(whatsapp.writes()).toEqual([]);
+  expect((await state()).pending[a]).toBe(adding);
+});
+
+it('waits for the chat that carried a pending removal even when its linked chat remains', async () => {
+  const lid = 'a@lid';
+  whatsapp.chats.add(lid);
+  whatsapp.linked = { [a]: lid, [lid]: a };
+  const label = whatsapp.add('VIP', [lid, b]);
+  await links.run();
+  const tag = await tagOf('VIP');
+  await change(a, () => []);
+  await reopen(0);
+  await settle();
+  expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+  whatsapp.chats.delete(lid);
+  await links.apply(tag.id!, 'untagged', [a]);
+  await reopen(0);
+  await settle();
+  whatsapp.chats.add(lid);
+  await settle();
+  expect(whatsapp.members(label)).toEqual([b]);
+  expect(await tagged('VIP')).toEqual([b]);
+});
+
+it('does not remove a tag when the linked chat gains the label during the final read', async () => {
+  const lid = 'a@lid';
+  whatsapp.linked = { [a]: lid, [lid]: a };
+  const { label } = await linked([a, b]);
+  const chats = whatsapp.lists.get(label)!.chats;
+  chats.delete(a);
+  await links.run();
+  later(31_000);
+  let reads = 0;
+  whatsapp.before = type => {
+    if (type === 'GET_LISTS' && ++reads === 3) {
+      whatsapp.chats.add(lid);
+      chats.add(lid);
+    }
+  };
+  await links.run();
+  expect(await tagged('VIP')).toEqual([a, b]);
+});
+
+it('queues the exact before and after tags of the contact transaction', async () => {
+  const { label } = await linked([a, b]);
+  await db.syncQueue.clear();
+  vi.spyOn(authService, 'getState').mockReturnValue({
+    ...authService.getState(), userId: 1, userAuth: { tenant: { id: 10 } },
+  } as any);
+  whatsapp.lists.get(label)!.chats.delete(a);
+  const update = contactService.updateCustomData;
+  vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+    await db.contacts.update(a, { 'customData.customTags': ['VIP', 'Blue'] } as any);
+    return update.apply(contactService, args);
+  });
+  await settle();
+  const item = (await db.syncQueue.toArray()).find(row => row.entityId === a);
+  expect(item?.payload).toMatchObject({ former: { customTags: ['VIP', 'Blue'] }, payload: { customTags: ['Blue'] } });
+});
+
+it('keeps the pending indicator after the change limit is reached', async () => {
+  const { tag } = await linked([a]);
+  whatsapp.isDeaf = true;
+  await change(b, () => ['VIP']);
+  for (let i = 0; i < 5; i++) await links.run();
+  expect(whatsapp.writes()).toHaveLength(3);
+  expect(links.getView().links[tag.id!].isPending).toBe(true);
+});
+
+it('continues an unrelated WhatsApp write when another membership request times out', async () => {
+  const first = await linked([a], 'One');
+  const second = await linked([a], 'Two');
+  await change(b, () => ['One']);
+  await change(c, () => ['Two']);
+  whatsapp.before = type => {
+    if (type === 'CHANGE_LIST') whatsapp.silent = whatsapp.requests.at(-1)!.payload.listId === first.label ? [type] : [];
+  };
+  await links.run();
+  expect(whatsapp.members(second.label)).toEqual([a, c]);
+  expect(links.getView().links[first.tag.id!].isPending).toBe(true);
+});
+
+it('does not attach an old tag name when the tag changes during the final page read', async () => {
+  const { label, tag } = await linked([a]);
+  whatsapp.lists.get(label)!.chats.add(b);
+  let reads = 0;
+  whatsapp.before = async type => {
+    if (type === 'GET_LISTS' && ++reads === 3) await db.customTags.update(tag.id!, { name: 'Gold' });
+  };
+  await links.run();
+  expect(await tagged('VIP')).toEqual([a]);
+  expect((await dbUtils.getSetting(`tagLinkState:${tag.id}`, null)).members).toEqual([a]);
+});
+
+describe('final label evidence', () => {
+  it.each(['empty', 'unmatched', 'deleted linked chat', 'mass removal'])('asks if the final reading shows %s', async kind => {
+    const ids = kind === 'mass removal' ? people : [a, b];
+    const { label, tag } = await linked(ids);
+    if (kind === 'deleted linked chat') {
+      whatsapp.linked = { [a]: 'a@lid', 'a@lid': a };
+      whatsapp.chats.add('a@lid');
+      await links.run();
+    }
+    const chats = whatsapp.lists.get(label)!.chats;
+    chats.delete(a);
+    await links.run();
+    later(31_000);
+    let reads = 0;
+    whatsapp.before = type => {
+      if (type !== 'GET_LISTS' || ++reads !== 3) return;
+      if (kind === 'empty') chats.clear();
+      if (kind === 'unmatched') { whatsapp.chats.add('other@lid'); chats.add('other@lid'); }
+      if (kind === 'deleted linked chat') {
+        whatsapp.chats.delete('a@lid');
+        whatsapp.removedChats['a@lid'] = Date.now();
+        whatsapp.linked = {};
+      }
+      if (kind === 'mass removal') for (const id of ids.slice(1, 7)) chats.delete(id);
+    };
+    await links.run();
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(await tagged('VIP')).toEqual(ids);
+    expect(links.getView().links[tag.id!].removed).toContain(a);
+  });
+
+  it('asks after the chat disappears and the page reloads before the question', async () => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.chats.delete(a);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    whatsapp.removedChats[a] = Date.now();
+    await links.run();
+    whatsapp.page = 'new';
+    whatsapp.removedChats = {};
+    await links.run();
+    whatsapp.chats.add(a);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.members(label)).toEqual([b]);
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+  });
+
+  it('does not create while the page has no labels yet', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    whatsapp.hasLabels = false;
+    await expect(links.setLinked(tag, true)).rejects.toMatchObject({ problem: 'notReady' });
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it('uses the link received from another device even before the label is visible', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    const existing = { on: true, labelId: '77', mark: 'other', name: 'VIP' };
+    cloud.read.mockImplementationOnce(async () => {
+      await db.settings.put({ key: `tagLink:${number}:${tag.id}`, value: existing } as any);
+      return true;
+    });
+    await links.setLinked(tag, true);
+    expect(await linkOf(tag.id!)).toEqual(existing);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+});
+
+describe('answers that outlast a missing chat', () => {
+  it.each([false, true])('applies removal here immediately and removes a returning label, restart: %s', async restart => {
+    const { tag, label } = await linked([a, b]);
+    const list = whatsapp.lists.get(label)!;
+    whatsapp.removedChats[a] = Date.now();
+    list.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    whatsapp.chats.delete(a);
+    list.chats.add(a);
+    await settle();
+    await links.apply(tag.id!, 'removed', [a]);
+    expect(await tagged('VIP')).toEqual([b]);
+    expect(whatsapp.writes()).toEqual([]);
+    if (restart) await reopen(0);
+    await settle();
+    expect(await tagged('VIP')).toEqual([b]);
+    whatsapp.chats.add(a);
+    await settle();
+    expect(list.chats.has(a)).toBe(false);
+    expect(await tagged('VIP')).toEqual([b]);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(links.getView().links[tag.id!].removed).toEqual([]);
+  });
+
+  it.each([false, true])('restores the local tag before the chat returns, restart: %s', async restart => {
+    const { tag, label } = await linked([a, b]);
+    await change(a, () => []);
+    await reopen(0);
+    await settle();
+    whatsapp.chats.delete(a);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.undo(tag.id!, 'untagged');
+    expect(await tagged('VIP')).toEqual([a, b]);
+    if (restart) await reopen(0);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    whatsapp.chats.add(a);
+    await settle();
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+
+  it('keeps a newer manual addition instead of replaying a removal', async () => {
+    const { tag, label } = await linked([a, b]);
+    links.start(cloud);
+    whatsapp.removedChats[a] = Date.now();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].removed).toEqual([a]);
+    whatsapp.chats.delete(a);
+    await settle();
+    await links.apply(tag.id!, 'removed', [a]);
+    await change(a, () => []);
+    await change(a, () => ['VIP']);
+    await links.run();
+    expect((await dbUtils.getSetting(`tagLinkState:${tag.id}`, null)).answers?.[a]).toBeUndefined();
+    whatsapp.chats.add(a);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+});
+
+describe('finishing a rename by tag ID', () => {
+  it.each(['another name', 'deleted', 'switched off'])('finishes a partial rename after restart: %s', async action => {
+    const { label, tag } = await linked([a, b, c]);
+    const other = await linked([a], 'Other');
+    const list = whatsapp.lists.get(label)!;
+    list.name = 'Gold';
+    const update = contactService.updateCustomData;
+    vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+      await update.apply(contactService, args);
+      setCover('CONNECTING');
+    });
+    await links.run();
+    setCover(null);
+    expect(await tagged('Gold')).toEqual([a]);
+    if (action === 'another name') list.name = 'Platinum';
+    if (action === 'deleted') whatsapp.lists.delete(label);
+    if (action === 'switched off') await db.settings.update(`tagLink:${number}:${tag.id}`, {
+      value: { on: false, labelId: label, name: 'Gold' },
+    });
+    whatsapp.lists.get(other.label)!.chats.add(people[3]);
+    await reopen(0);
+    await settle();
+    const name = action === 'another name' ? 'Platinum' : 'Gold';
+    expect(await tagged('Other')).toEqual([a, people[3]]);
+    expect((await customTagService.get(tag.id!))!.name).toBe(name);
+    expect(await tagged(name)).toEqual([a, b, c]);
+    expect(await tagged('VIP')).toEqual([]);
+    expect(await db.settings.get(`tagLinkState:rename:${tag.id}`)).toBeUndefined();
+  });
+
+  it('isolates a failed rename from other tags', async () => {
+    const { tag } = await linked([a, b]);
+    const other = await linked([c], 'Other');
+    await dbUtils.setSetting(`tagLinkState:rename:${tag.id}`, { from: 'VIP', to: 'Gold' });
+    vi.spyOn(customTagService, 'rename').mockRejectedValue(new Error('Rename interrupted'));
+    whatsapp.lists.get(other.label)!.chats.add(people[3]);
+    await links.run();
+    expect(await tagged('Other')).toEqual([c, people[3]]);
+    expect(await db.settings.get(`tagLinkState:rename:${tag.id}`)).toBeDefined();
+  });
+
+  it('checks the name without a full contact read for each member', async () => {
+    const { label } = await linked(people);
+    whatsapp.requests = [];
+    whatsapp.lists.get(label)!.name = 'Gold';
+    await links.run();
+    expect(await tagged('Gold')).toEqual(people);
+    expect(whatsapp.requests.filter(r => r.type === 'GET_LISTS' && !r.payload.revision).length).toBeLessThanOrEqual(2);
+  });
+});
+
+it.each([
+  [18, 6, false], [17, 6, true], [10, 5, false], [3, 3, true], [2, 2, true], [1, 1, true],
+] as const)('removal threshold for %i members losing %i without events', async (size, lost, ask) => {
+  const ids = Array.from({ length: size }, (_, n) => `test${100 + n}@c.us`);
+  for (const id of ids) { await person(id); whatsapp.chats.add(id); }
+  invalidateContactCache();
+  const { label, tag } = await linked(ids);
+  const removed = ids.slice(0, lost);
+  for (const id of removed) whatsapp.lists.get(label)!.chats.delete(id);
+  await settle();
+  expect(links.getView().links[tag.id!].removed.sort()).toEqual(ask ? removed : []);
+  expect(await tagged('VIP')).toEqual(ask ? ids : ids.slice(lost));
+});
+
+it('removal threshold for two members with both events', async () => {
+  const { label } = await linked([a, b]);
+  whatsapp.lists.get(label)!.chats.clear();
+  for (const id of [a, b]) event('remove', id, label);
+  await settle();
+  expect(await tagged('VIP')).toEqual([]);
+});
+
+it('keeps the local name when switched off before sending', async () => {
+  const { label, tag } = await linked([a, b]);
+  await links.rename(tag, 'Gold');
+  await links.setLinked(tag, false);
+  await settle();
+  expect(await tagged('Gold')).toEqual([a, b]);
+  expect(whatsapp.lists.get(label)!.name).toBe('VIP');
+  expect(whatsapp.writes()).toEqual([]);
+});
+
+it('finishes both earlier names under the latest local name', async () => {
+  const { tag, label } = await linked([a, b, c]);
+  await dbUtils.setSetting(`tagLinkState:rename:${tag.id}`, { from: 'VIP', to: 'Gold' });
+  await change(a, () => ['Gold']);
+  await db.customTags.update(tag.id!, { name: 'Platinum' });
+  await change(b, () => ['Platinum']);
+  await reopen(0);
+  await settle();
+  expect(await tagged('Platinum')).toEqual([a, b, c]);
+  expect(whatsapp.lists.get(label)!.name).toBe('Platinum');
+});
+
+it.each(['version', 'recreated', 'deleted chat', 'new link', 'already sent', 'no cloud', 'sync disabled'])('does not replay an unsafe local edit after restart: %s', async reason => {
+  vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(reason !== 'sync disabled');
+  const { tag, label } = await linked([b]);
+  links.start(cloud);
+  await change(a, () => ['VIP']);
+  if (reason === 'already sent') {
+    whatsapp.silent = ['CHANGE_LIST'];
+    await links.run();
+    whatsapp.silent = [];
+  }
+  links.stop();
+  later(1000);
+  if (reason === 'version') await contactService.updateCustomData(a, { notes: 'Changed' } as any);
+  if (reason === 'recreated') { await db.contacts.delete(a); await person(a, ['VIP']); invalidateContactCache(); }
+  if (reason === 'deleted chat') whatsapp.removedChats[a] = Date.now();
+  if (reason === 'new link') await db.settings.update(`tagLink:${number}:${tag.id}`, { value: { on: true, labelId: label, mark: 'new' } });
+  if (reason === 'no cloud') cloud.read.mockResolvedValue(false);
+  await reopen(0);
+  whatsapp.requests = [];
+  await settle();
+  expect(whatsapp.writes()).toEqual([]);
+  expect(whatsapp.members(label)).toEqual([b]);
+  expect(await tagged('VIP')).toEqual([a, b]);
+  if (reason !== 'no cloud') expect(links.getView().links[tag.id!].removed).toEqual([a]);
+});
+
+it('waits thirty seconds before resuming a recorded removal even days later', async () => {
+  vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+  const { label } = await linked([a, b]);
+  links.start(cloud);
+  await change(a, () => []);
+  links.stop();
+  await reopen(3 * 86400000);
+  await links.run();
+  later(29_999);
+  await links.run();
+  expect(whatsapp.members(label)).toEqual([a, b]);
+  later(1);
+  await links.run();
+  expect(whatsapp.members(label)).toEqual([b]);
+});
+
+it('applies a new local name requested during an incoming rename to the whole tag', async () => {
+  const { label, tag } = await linked([a, b, c]);
+  whatsapp.lists.get(label)!.name = 'Gold';
+  let rename;
+  const update = contactService.updateCustomData;
+  vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+    await update.apply(contactService, args);
+    rename = links.rename(tag, 'Platinum');
+  });
+  await links.run();
+  await rename;
+  await settle();
+  expect((await customTagService.get(tag.id!))!.name).toBe('Platinum');
+  expect(await tagged('Platinum')).toEqual([a, b, c]);
+  expect(await tagged('VIP')).toEqual([]);
+  expect(await tagged('Gold')).toEqual([]);
+  expect(whatsapp.lists.get(label)!.name).toBe('Platinum');
+});
+
+it('treats a label added after a chat came back without it as a new addition', async () => {
+  const { label } = await linked([a, b]);
+  links.start(cloud);
+  await change(a, () => []);
+  links.stop();
+  whatsapp.chats.delete(a);
+  whatsapp.lists.get(label)!.chats.delete(a);
+  await reopen(0);
+  whatsapp.chats.add(a);
+  await settle();
+  expect(await tagged('VIP')).toEqual([b]);
+  whatsapp.lists.get(label)!.chats.add(a);
+  await links.run();
+  expect(await tagged('VIP')).toEqual([a, b]);
+});
+
+it('rolls back the contact edit if its restart record cannot be saved', async () => {
+  await linked([b]);
+  links.start(cloud);
+  const settings = getCurrentDatabase().settings;
+  const put = settings.put.bind(settings);
+  vi.spyOn(settings, 'put').mockImplementation(async row => {
+    if (row.key.startsWith('tagLinkState:edit:')) throw new Error('No space');
+    return put(row);
+  });
+  await expect(change(a, () => ['VIP'])).rejects.toThrow('No space');
+  expect((await db.contacts.get(a))!.customData.customTags).toEqual([]);
+});
+
+it('starts from the most recent manual edit after restart', async () => {
+  vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+  const { label } = await linked([a, b]);
+  links.start(cloud);
+  await change(a, () => []);
+  await change(a, () => ['VIP']);
+  await change(a, () => []);
+  links.stop();
+  await reopen(0);
+  await settle();
+  expect(whatsapp.members(label)).toEqual([b]);
+  expect(whatsapp.writes()).toHaveLength(1);
+});
+
+it.each([true, false])('asks if a remote edit was first seen without a chat after restart: adding %s', async adding => {
+  const { label, tag } = await linked(adding ? [b] : [a, b]);
+  await change(a, () => adding ? ['VIP'] : []);
+  whatsapp.chats.delete(a);
+  await reopen(0);
+  await settle();
+  expect(links.getView().links[tag.id!]).toMatchObject({ removed: [], untagged: [] });
+  whatsapp.chats.add(a);
+  await settle();
+  expect(whatsapp.writes()).toEqual([]);
+  expect(whatsapp.members(label)).toEqual(adding ? [b] : [a, b]);
+  expect(links.getView().links[tag.id!][adding ? 'removed' : 'untagged']).toEqual([a]);
+});
+
+describe('edits made while a tag comparison is waiting', () => {
+  it.each([true, false])('saves within one second without a WhatsApp reply and asks on restart, adding: %s', async adding => {
+    vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+    const { tag, label } = await linked(adding ? [b] : [a, b]);
+    const now = Date.now();
+    vi.useRealTimers();
+    vi.useFakeTimers({ now, toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+    links.start(cloud);
+    let release!: () => void;
+    const wait = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const reading = new Promise<void>(resolve => { started = resolve; });
+    whatsapp.before = async type => { if (type === 'GET_LISTS') { started(); await wait; } };
+    const edit = change(a, () => adding ? ['VIP'] : []);
+    await reading;
+    links.stop();
+    await vi.advanceTimersByTimeAsync(1000);
+    const saved = await (await import('node:timers/promises')).setTimeout(50).then(() => db.contacts.get(a));
+    release();
+    await edit;
+    expect(saved!.customData.customTags).toEqual(adding ? ['VIP'] : []);
+    expect(await db.settings.where('key').startsWith('tagLinkState:edit:').count()).toBe(0);
+    whatsapp.before = () => {};
+    await reopen(0);
+    await settle();
+    expect(whatsapp.members(label)).toEqual(adding ? [b] : [a, b]);
+    expect(links.getView().links[tag.id!][adding ? 'removed' : 'untagged']).toEqual([a]);
+  });
+
+  it('stops a manual edit if the account changes during the contact lookup', async () => {
+    await linked([b]);
+    links.start(cloud);
+    const get = contactService.get;
+    vi.spyOn(contactService, 'get').mockImplementationOnce(async id => {
+      const contact = await get(id);
+      switchUserDatabase('tag-links-2');
+      await person(a, ['Blue']);
+      invalidateContactCache();
+      return contact;
+    });
+    try {
+      await change(a, () => ['VIP']).catch(() => {});
+      expect((await db.contacts.get(a))!.customData.customTags).toEqual(['Blue']);
+    } finally {
+      await db.contacts.delete(a);
+      switchUserDatabase('tag-links');
+      invalidateContactCache();
+    }
+  });
+
+  it('keeps a manual addition while the previous removal answer is in flight', async () => {
+    const { tag, label } = await linked([a, b]);
+    await change(a, () => []);
+    await reopen(0);
+    links.start(cloud);
+    await settle();
+    expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+    whatsapp.before = async type => {
+      if (type === 'CHANGE_LIST') {
+        await change(a, () => ['VIP']);
+        throw new Error('No reply');
+      }
+    };
+    await links.apply(tag.id!, 'untagged', [a]);
+    whatsapp.before = () => {};
+    expect((await dbUtils.getSetting(`tagLinkState:${tag.id}`, null)).answers?.[a]).toBeUndefined();
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+
+  it.each(['new carrier', 'deleted chat'])('keeps checking a resumed removal until the second reading: %s', async kind => {
+    vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+    const lid = 'a@lid';
+    whatsapp.linked = { [a]: lid, [lid]: a };
+    whatsapp.chats.add(lid);
+    const { tag, label } = await linked([a, b]);
+    links.start(cloud);
+    await change(a, () => []);
+    links.stop();
+    await reopen(0);
+    await links.run();
+    later(1000);
+    if (kind === 'new carrier') whatsapp.lists.get(label)!.chats.add(lid);
+    else whatsapp.removedChats[a] = Date.now();
+    later(30_000);
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+  });
+
+  it('keeps all carriers until the last label removal is resolved', async () => {
+    const lid = 'a@lid';
+    whatsapp.linked = { [a]: lid, [lid]: a };
+    whatsapp.chats.add(lid);
+    const label = whatsapp.add('VIP', [a, lid]);
+    await links.run();
+    whatsapp.lists.get(label)!.chats.delete(lid);
+    await links.run();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    event('remove', a, label);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a]);
+    expect(links.getView().links[(await tagOf('VIP')).id!].removed).toEqual([a]);
+  });
+
+  it('keeps the unsent edit when the final label read fails', async () => {
+    vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+    const { label } = await linked([b]);
+    links.start(cloud);
+    await change(a, () => ['VIP']);
+    let reads = 0;
+    whatsapp.before = type => { if (type === 'GET_LISTS' && ++reads === 3) throw new Error('No reply'); };
+    await links.run();
+    links.stop();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(await db.settings.where('key').startsWith('tagLinkState:edit:').count()).toBe(1);
+    whatsapp.before = () => {};
+    await reopen(0);
+    await settle();
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+});
+
+describe('keeping a tag together', () => {
+  it.each(['new name', 'new contact'])('finishes a rename with a concurrent %s', async kind => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    const update = contactService.updateCustomData;
+    vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+      await update.apply(contactService, args);
+      if (kind === 'new name') {
+        await db.customTags.update(tag.id!, { name: 'Platinum' });
+        await change(b, () => ['Platinum']);
+      } else await change(c, () => ['VIP']);
+    });
+    await settle();
+    const name = kind === 'new name' ? 'Platinum' : 'Gold';
+    expect((await customTagService.get(tag.id!))!.name).toBe(name);
+    expect(await tagged('VIP')).toEqual([]);
+    expect(await tagged(name)).toEqual(kind === 'new name' ? [a, b] : [a, b, c]);
+    expect(whatsapp.lists.get(label)!.name).toBe(name);
+  });
+
+  it('remembers the observed name when switched off during a label name check', async () => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    let off;
+    whatsapp.before = type => { if (type === 'GET_LIST_NAME') off ??= links.setLinked(tag, false); };
+    await links.run();
+    await off;
+    await settle();
+    expect((await customTagService.list()).map(row => row.name)).toEqual(['VIP']);
+    expect(await linkOf(tag.id!)).toEqual({ on: false, name: 'Gold', labelId: label });
+    expect(await tagged('Gold')).toEqual([]);
+  });
+
+  it('accepts a genuine name change after a confirmed rename was reversed', async () => {
+    const { label, tag } = await linked([a]);
+    await links.rename(tag, 'Gold');
+    await links.run();
+    whatsapp.lists.get(label)!.name = 'VIP';
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    await settle();
+    expect(await tagged('Gold')).toEqual([a]);
+  });
+
+  it('renames a label whose only customer has no chat', async () => {
+    const { label, tag } = await linked([a]);
+    whatsapp.chats.delete(a);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    await settle();
+    expect(await tagged('Gold')).toEqual([a]);
+    expect(await linkOf(tag.id!)).toMatchObject({ on: true, labelId: label });
+  });
+
+  it.each(['before comparison', 'after timeout'])('remembers a join across restart: %s', async when => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    await change(a, () => ['VIP']);
+    const label = whatsapp.add('VIP', [b]);
+    await links.run();
+    expect(links.getView().links[tag.id!].twin).toBeDefined();
+    if (when === 'before comparison') vi.spyOn(links, 'run').mockResolvedValueOnce();
+    else whatsapp.silent = ['CHANGE_LIST'];
+    await links.setLinked(tag, true, true);
+    whatsapp.silent = [];
+    await reopen(31_000);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(links.getView().links[tag.id!]).toMatchObject({ removed: [], untagged: [] });
+  });
+});
+
+it.each(['local stop', 'unreadable'])('resumes an unchanged requested deletion after %s', async kind => {
+  const { label, tag } = await linked([a, b]);
+  if (kind === 'local stop') {
+    const remove = customTagService.delete;
+    vi.spyOn(customTagService, 'delete').mockImplementationOnce(async id => {
+      await remove.call(customTagService, id);
+      setCover('CONNECTING');
+    });
+    await expect(links.remove(tag, true)).rejects.toThrow();
+    setCover(null);
+  } else {
+    whatsapp.silent = ['DELETE_LIST'];
+    await links.remove(tag, true);
+    whatsapp.silent = [];
+    await reopen(0);
+    vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+      const result = await whatsapp.request(type, payload);
+      if (type === 'GET_LISTS') result.lists[0].unreadable = true;
+      return result;
+    });
+    await links.run();
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    vi.mocked(whatsappService.request).mockImplementation(whatsapp.request);
+  }
+  await reopen(0);
+  await settle();
+  expect(whatsapp.lists.has(label)).toBe(false);
+  expect(await customTagService.list()).toEqual([]);
+});
+
+it('does not reconsider a cancelled deletion after the original members return', async () => {
+  const { label, tag } = await linked([a]);
+  whatsapp.silent = ['DELETE_LIST'];
+  await links.remove(tag, true);
+  whatsapp.silent = [];
+  whatsapp.lists.get(label)!.chats.add(b);
+  await reopen(0);
+  await links.run();
+  whatsapp.lists.get(label)!.chats.delete(b);
+  await reopen(0);
+  await settle();
+  expect(whatsapp.members(label)).toEqual([a]);
+  expect(whatsapp.writes()).toHaveLength(1);
+});
+
+it('counts unconfirmed page replies toward the repeat limit and keeps the pending indicator', async () => {
+  const { tag } = await linked([a]);
+  whatsapp.isDeaf = true;
+  vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+    const result = await whatsapp.request(type, payload);
+    return type === 'CHANGE_LIST' ? { ...result, unknown: true } : result;
+  });
+  await change(b, () => ['VIP']);
+  for (const delay of [0, 15_000, 30_000, 60_000, 120_000]) { later(delay); await links.run(); }
+  expect(whatsapp.writes()).toHaveLength(3);
+  expect(links.getView().links[tag.id!].isPending).toBe(true);
+});
+
+it('checks the resumed contact version after the final reading', async () => {
+  vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+  const { label, tag } = await linked([a, b]);
+  links.start(cloud);
+  await change(a, () => []);
+  links.stop();
+  await reopen(0);
+  await links.run();
+  later(31_000);
+  let reads = 0;
+  whatsapp.before = async type => {
+    if (type === 'GET_LISTS' && ++reads === 3) await contactService.updateCustomData(a, { notes: 'Updated' } as any);
+  };
+  await settle();
+  expect(whatsapp.members(label)).toEqual([a, b]);
+  expect(links.getView().links[tag.id!].untagged).toEqual([a]);
+});
+
+describe('the last choice for a tag', () => {
+  it('cancels a previous delete request when the retry keeps the label', async () => {
+    const { label, tag } = await linked([a, b]);
+    vi.spyOn(customTagService, 'delete').mockRejectedValueOnce(new Error('Interrupted'));
+    await expect(links.remove(tag, true)).rejects.toThrow('Interrupted');
+    await links.remove(tag, false);
+    await reopen(0);
+    await settle();
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toEqual([]);
+    expect(await customTagService.list()).toEqual([]);
+  });
+
+  it.each(['final check', 'later reading'])('cancels deletion when membership changes at the %s before restart', async when => {
+    const { label, tag } = await linked([a]);
+    const chats = whatsapp.lists.get(label)!.chats;
+    let reads = 0;
+    if (when === 'final check') whatsapp.before = type => {
+      if (type === 'GET_LISTS' && ++reads === 2) chats.add(b);
+    };
+    else whatsapp.silent = ['DELETE_LIST'];
+    await links.remove(tag, true);
+    whatsapp.silent = [];
+    if (when === 'later reading') { chats.add(b); await links.run(); }
+    chats.delete(b);
+    whatsapp.requests = [];
+    await reopen(0);
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a]);
+  });
+
+  it('keeps the label if a stored member changes at deletion dispatch', async () => {
+    const { tag, label } = await linked([a]);
+    whatsapp.before = type => {
+      if (type === 'DELETE_LIST') whatsapp.lists.get(label)!.chats.add('new@lid');
+    };
+    expect((await links.remove(tag, true)).isLabelLeft).toBe(true);
+    expect(whatsapp.members(label)).toEqual([a, 'new@lid']);
+  });
+
+  it('checks unloaded members before retrying a deletion', async () => {
+    const { tag, label } = await linked([a]);
+    whatsapp.silent = ['DELETE_LIST'];
+    await links.remove(tag, true);
+    whatsapp.silent = [];
+    whatsapp.lists.get(label)!.chats.add('new@lid');
+    whatsapp.requests = [];
+    await reopen(0);
+    await settle();
+    expect(whatsapp.writes()).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a, 'new@lid']);
+  });
+
+  it('keeps an unanswered merge when the other customer chat unloads', async () => {
+    const tag = await customTagService.create({ name: 'VIP' });
+    await change(b, () => ['VIP']);
+    const label = whatsapp.add('VIP', [a]);
+    await links.run();
+    expect(links.getView().links[tag.id!].twin).toBeDefined();
+    whatsapp.chats.delete(a);
+    await settle();
+    expect(links.getView().links[tag.id!].twin).toBeDefined();
+    expect(whatsapp.members(label)).toEqual([a]);
+    expect(await tagged('VIP')).toEqual([b]);
+    expect(whatsapp.writes()).toEqual([]);
+  });
+
+  it.each(['initial read', 'final read'])('keeps the removal until the other labelled chat loads at the %s', async when => {
+    const lid = 'a@lid';
+    whatsapp.linked = { [a]: lid, [lid]: a };
+    const label = whatsapp.add('VIP', when === 'initial read' ? [a, lid, b] : [a, b]);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    links.start(cloud);
+    await change(a, () => []);
+    let reads = 0;
+    if (when === 'final read') whatsapp.before = type => {
+      if (type === 'GET_LISTS' && ++reads === 3) whatsapp.lists.get(label)!.chats.add(lid);
+    };
+    await links.run();
+    expect(whatsapp.members(label)).toEqual([a, lid, b].sort());
+    expect(whatsapp.writes()).toEqual([]);
+    whatsapp.chats.add(lid);
+    await settle();
+    expect(await tagged('VIP')).toEqual([b]);
+    expect(whatsapp.members(label)).toEqual([b]);
+  });
+
+  it.each(['during confirmation', 'during final read'])('keeps a newer local addition %s', async when => {
+    const { label } = await linked([a, b]);
+    links.start(cloud);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    const giveAgain = async () => {
+      await change(a, () => []);
+      await change(a, () => ['VIP']);
+    };
+    let reads = 0;
+    if (when === 'during confirmation') await giveAgain();
+    else whatsapp.before = async type => { if (type === 'GET_LISTS' && ++reads === 3) await giveAgain(); };
+    later(31_000);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+  });
+
+  it.each([true, false])('resumes a manual edit even when the previous membership points the other way: %s', async give => {
+    vi.spyOn(syncState, 'isCloudSyncEnabled').mockResolvedValue(true);
+    const { label } = await linked(give ? [a, b] : [b]);
+    const chats = whatsapp.lists.get(label)!.chats;
+    if (give) chats.delete(a);
+    else chats.add(a);
+    links.start(cloud);
+    await change(a, () => give ? [] : ['VIP']);
+    await change(a, () => give ? ['VIP'] : []);
+    links.stop();
+    await reopen(0);
+    await settle();
+    expect(whatsapp.members(label)).toEqual(give ? [a, b] : [b]);
+    expect(await tagged('VIP')).toEqual(whatsapp.members(label));
+  });
+
+  it('restarts the interval on an unreadable collection seen during manual editing', async () => {
+    const { label } = await linked([a, b]);
+    links.start(cloud);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    later(20_000);
+    vi.mocked(whatsappService.request).mockImplementationOnce(async (type, payload) => {
+      const page = await whatsapp.request(type, payload);
+      page.lists[0].unreadable = true;
+      return page;
+    });
+    await change(c, () => ['Blue']);
+    later(11_000);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([a, b]);
+    later(30_000);
+    await links.run();
+    expect(await tagged('VIP')).toEqual([b]);
+  });
+
+  it.each(['name check', 'cloud read'])('does not reimport a remotely disabled tag during %s', async when => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    const disable = () => db.settings.update(`tagLink:${number}:${tag.id}`, { value: { on: false, labelId: label, name: 'VIP' } });
+    if (when === 'name check') whatsapp.before = async type => { if (type === 'GET_LIST_NAME') await disable(); };
+    else cloud.read.mockImplementationOnce(async () => { await disable(); return true; });
+    await links.run();
+    await settle();
+    await reopen(0);
+    await settle();
+    expect((await customTagService.list()).map(tag => tag.name)).toEqual(['VIP']);
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(await tagged('Gold')).toEqual([]);
+    expect((await linkOf(tag.id!)).on).toBe(false);
+  });
+
+  it('keeps the two customer lists separate if a rename target becomes occupied', async () => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.name = 'Gold';
+    const update = contactService.updateCustomData;
+    vi.spyOn(contactService, 'updateCustomData').mockImplementationOnce(async (...args) => {
+      await update.apply(contactService, args);
+      await customTagService.create({ name: 'Gold' });
+      await change(c, () => ['Gold']);
+    });
+    await links.run();
+    expect(links.getView().links[tag.id!]).toMatchObject({ on: false, isRefused: true });
+    await settle();
+    expect((await customTagService.list()).map(t => t.name).sort()).toEqual(['Gold', 'VIP']);
+    expect(await tagged('VIP')).toEqual([a, b]);
+    expect(await tagged('Gold')).toEqual([c]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect((await linkOf(tag.id!)).on).toBe(false);
+  });
+
+  it('does not treat a rename that was never dispatched as an outgoing name', async () => {
+    const { label, tag } = await linked([a, b]);
+    await links.rename(tag, 'Gold');
+    whatsapp.silent = ['GET_LIST_NAME'];
+    await links.run();
+    expect(whatsapp.writes()).toEqual([]);
+    whatsapp.silent = [];
+    await links.rename(await tagOf('Gold'), 'VIP');
+    await links.run();
+    whatsapp.lists.get(label)!.name = 'Gold';
+    await settle();
+    expect(await tagged('Gold')).toEqual([a, b]);
+  });
+
+  it('does not revive a cancelled answer when a rename times out', async () => {
+    const { label, tag } = await linked([a, b]);
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await reopen(0);
+    await settle();
+    links.start(cloud);
+    whatsapp.chats.delete(a);
+    await links.apply(tag.id!, 'removed', [a]);
+    await links.rename(tag, 'Gold');
+    whatsapp.before = async type => {
+      if (type === 'RENAME_LIST') {
+        await change(a, () => ['Gold']);
+        throw new Error('No reply');
+      }
+    };
+    await links.run();
+    expect((await dbUtils.getSetting(`tagLinkState:${tag.id}`, null)).answers?.[a]).toBeUndefined();
+    whatsapp.before = () => {};
+    whatsapp.chats.add(a);
+    later(31_000);
+    await settle();
+    expect(await tagged('Gold')).toEqual([a, b]);
+  });
+
+  it('keeps a batch addition on a contact recreated during confirmation', async () => {
+    const { tag, label } = await linked([a, b]);
+    await links.setLinked(tag, false);
+    await links.setLinked(tag, true);
+    links.start(cloud);
+    const contacts = await contactService.list();
+    whatsapp.lists.get(label)!.chats.delete(a);
+    await links.run();
+    await dbUtils.deleteContact(a);
+    later(31_000);
+    const hook = renderHook(() => useBatchOperations(contacts, contactService, vi.fn(), vi.fn(), (key: string) => key));
+    act(() => hook.result.current.setBatchSelectedTags(['VIP']));
+    await act(async () => {
+      expect(await hook.result.current.executeBatchTagOperation(new Set([a, c]))).toMatchObject({ success: 2 });
+    });
+    hook.unmount();
+    const note = await db.settings.get(`tagLinkState:edit:${number}:${tag.id}:${a}`);
+    await settle();
+    expect(await tagged('VIP')).toEqual([a, b, c]);
+    expect(whatsapp.members(label)).toEqual([a, b, c]);
+    expect(note?.value).toMatchObject({ labelId: label, mark: (await linkOf(tag.id!)).mark, wanted: true });
+  });
+
+  it.each(['signed out', 'batch', 'missing contact'])('stops edits when the account changes: %s', async kind => {
+    const contacts = await contactService.list();
+    switchUserDatabase('tag-links-2');
+    await db.contacts.clear();
+    if (kind !== 'missing contact') for (const id of [a, b]) await person(id, ['Blue']);
+    switchUserDatabase('tag-links');
+    invalidateContactCache();
+    links.start(cloud);
+    if (kind === 'signed out') isSignedIn = false;
+    const get = contactService.get.bind(contactService);
+    const lookup = vi.spyOn(contactService, 'get');
+    if (kind === 'missing contact') lookup.mockResolvedValueOnce(null);
+    lookup.mockImplementationOnce(async id => {
+      const old = kind === 'missing contact' ? null : await get(id);
+      switchUserDatabase('tag-links-2');
+      setOpenNumber('other@c.us');
+      invalidateContactCache();
+      return old;
+    });
+    try {
+      if (kind === 'signed out') await change(a, () => ['VIP']).catch(() => {});
+      else {
+        const hook = renderHook(() => useBatchOperations(contacts, contactService, vi.fn(), vi.fn(), (key: string) => key));
+        act(() => hook.result.current.setBatchSelectedTags(['VIP']));
+        await act(async () => { await hook.result.current.executeBatchTagOperation(new Set([a, b])).catch(() => {}); });
+        hook.unmount();
+      }
+      expect(lookup).toHaveBeenCalledTimes(kind === 'missing contact' ? 2 : 1);
+      for (const id of [a, b]) expect((await db.contacts.get(id))?.customData.customTags).toEqual(kind === 'missing contact' ? undefined : ['Blue']);
+    } finally {
+      await db.contacts.clear();
+      switchUserDatabase('tag-links');
+      setOpenNumber(number);
+      invalidateContactCache();
+    }
+  });
 });

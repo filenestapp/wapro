@@ -1536,15 +1536,40 @@ export class WAProService extends Singleton<WAProService> {
   }
 
   /** The labels or lists of the account with their chats, or null while WhatsApp may still be loading them. */
-  public async getLists(): Promise<WAListState | null> {
-    const state = this.isReadyFor(LABELS_SURE_MS) ? whatsappLists.readLists() : null;
-    if (!state) return null;
-    const links = linkedIds(await window.WPP?.contact.list() ?? []);
+  public async getLists(expectedNumber: string, revision?: string): Promise<WAListState | { unchanged: true } | null> {
+    if (!whatsappLists.isAccount(expectedNumber) || !this.isReadyFor(LABELS_SURE_MS)) return null;
+    const store = window.WPP?.whatsapp?.LabelStore;
+    const state = whatsappLists.readLists(revision);
+    if (!state || 'unchanged' in state) return state;
+    const links = linkedIds(await window.WPP!.contact.list());
+    if (!whatsappLists.isAccount(expectedNumber) || store !== window.WPP?.whatsapp?.LabelStore) return null;
     const linked = Object.fromEntries(state.chatIds.flatMap(id => {
       const other = links.get(id);
       return other ? [[id, other], [other, id]] : [];
     }));
     return { ...state, linked };
+  }
+
+  public getListName(listId: string, expectedNumber: string): string | null {
+    if (!whatsappLists.isAccount(expectedNumber) || !this.isReadyFor(LABELS_SURE_MS)) return null;
+    const label = window.WPP?.whatsapp?.LabelStore?.get?.(listId);
+    return label?.isActive === false ? null : label?.name?.trim() ?? null;
+  }
+
+  public changeList(listId: string, add: string[], remove: string[], expectedNumber = '') {
+    return whatsappLists.changeList(listId, add, remove, expectedNumber);
+  }
+
+  public createList(name: string, color?: string | number, expectedNumber = '') {
+    return whatsappLists.createList(name, color, expectedNumber);
+  }
+
+  public renameList(listId: string, name: string, expectedNumber = '') {
+    return whatsappLists.renameList(listId, name, expectedNumber);
+  }
+
+  public deleteList(listId: string, expectedNumber = '', requested?: { name: string; chats: string[] }) {
+    return whatsappLists.deleteList(listId, expectedNumber, requested);
   }
 
   // For plugins and flows, only on Business accounts
@@ -1577,10 +1602,10 @@ export class WAProService extends Singleton<WAProService> {
     }
   }
 
-  public async editLabel(labelId: string, name: string, color?: string): Promise<boolean> {
+  public async editLabel(labelId: string, name: string, color?: string | number): Promise<boolean> {
     try {
       debugLogger.log('Editing WhatsApp label:', labelId, name, color);
-      await window.WPP?.labels.editLabel(labelId, { ...(name && { name }), ...(color && { labelColor: color }) });
+      await window.WPP?.labels.editLabel(labelId, { ...(name && { name }), ...(color != null && { labelColor: color }) });
       return true;
     } catch (error) {
       debugLogger.error('Error editing label:', error);
@@ -1599,7 +1624,7 @@ export class WAProService extends Singleton<WAProService> {
     }
   }
 
-  public async createLabel(name: string, color?: string): Promise<boolean> {
+  public async createLabel(name: string, color?: string | number): Promise<boolean> {
     try {
       debugLogger.log('Creating WhatsApp label:', name, color);
 
@@ -2198,20 +2223,7 @@ export class WAProService extends Singleton<WAProService> {
         });
       });
 
-      whatsappLists.watchChats();
-      window.WPP?.ev.on('chat.update_label', (data: any) => {
-        debugLogger.log('Update label detected:', data);
-
-        // Send event to content script
-        postMessageToWindow({
-          type: 'UPDATE_LABEL_EVENT',
-          payload: {
-            chatId: serializedId(data.chat?.id),
-            labelIds: (data.ids ?? []).map(String),
-            type: data.type
-          }
-        });
-      });
+      whatsappLists.watchLists();
 
       window.WPP?.ev.on('chat.msg_revoke', (data: any) => {
         debugLogger.log('Message revoked:', data);

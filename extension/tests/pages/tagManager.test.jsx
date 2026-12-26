@@ -191,3 +191,40 @@ it('is only for reading without the permission to edit contacts', async () => {
   expect(screen.queryByRole('button')).toBeNull();
   screen.getAllByRole('switch').forEach(control => expect(control).toBeDisabled());
 });
+
+it('refreshes the lists when the tag manager opens', async () => {
+  const refresh = vi.spyOn(tagLinks, 'refresh');
+  await open();
+  expect(refresh).toHaveBeenCalledOnce();
+});
+
+it('distinguishes an unconfirmed write from a refusal without promising a retry', async () => {
+  view.links.t1.isPending = true;
+  await open();
+  expect(row('VIP')).toHaveTextContent('ctTagPending');
+  expect(row('VIP')).not.toHaveTextContent('ctTagRefused');
+  const { default: text } = await import('../../src/i18n/locales/en/contactsPage');
+  expect(text.ctTagRefused).toBe('WhatsApp did not accept the last change.');
+});
+
+it('explains when a label creation can be retried', async () => {
+  vi.spyOn(tagLinks, 'setLinked').mockRejectedValue(new TagLinkError('notReady', true));
+  await open();
+  fireEvent.click(within(row('Lead')).getByRole('switch'));
+  await waitFor(() => expect(showAlert.mock.calls.at(-1)?.[0].message).toBe('ctTagCreationPending'));
+});
+
+it('warns while the disappearance of a deleted label is still being confirmed', async () => {
+  vi.spyOn(tagLinks, 'remove').mockResolvedValue({ update: list => list, isLabelLeft: false, isDeletionPending: true });
+  await open();
+  await act(async () => { await filter.deleteTag(tags[0], true); });
+  expect(showAlert).toHaveBeenCalledWith(expect.objectContaining({ message: 'ctLabelLeft', type: 'warning' }));
+});
+
+it('explains that a tag was renamed before deletion', async () => {
+  vi.spyOn(tagLinks, 'remove').mockRejectedValue(new TagLinkError('renamed'));
+  await open();
+  await act(async () => { await filter.deleteTag(tags[0], true); });
+  expect(showAlert).toHaveBeenCalledWith(expect.objectContaining({ message: 'ctTagRenamedBeforeDelete' }));
+  expect(row('VIP')).toBeVisible();
+});

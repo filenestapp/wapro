@@ -13,7 +13,6 @@ import { AutoReplyService } from '../services/AutoReplyService';
 import { MessageService } from '../services/message/MessageService';
 import { TranslateService } from '../services/TranslateService';
 import { WAProService } from '../services/WAProService';
-import { changeList, createList, deleteList, renameList } from '../services/whatsappLists';
 import { PermissionService } from '../services/PermissionService';
 import { ChatMessageObserverUI } from '../services/chatMessage/ChatMessageObserverUI';
 import { MessageForwardingService } from '../services/messageForwarding/MessageForwardingService';
@@ -44,6 +43,7 @@ export class EventListener {
 
   private startupRequest?: string;
   private chatChanged = false;
+  private lastChat = '';
   private recoveryStarted = false;
 
   // A chat can already be open before the page's active_chat listener starts.
@@ -97,6 +97,8 @@ export class EventListener {
           this.handleWARequest(message);
           break;
         case 'ACTIVE_CHAT_CHANGED':
+          if (message.payload.chatId !== this.lastChat) this.mainUI.sendToIframe({ type: 'LISTS_FOCUS' });
+          this.lastChat = message.payload.chatId;
           this.chatChanged = true;
           ChatStripUI.getInstance().leave(message.payload.chatId);
           ActiveChatService.getInstance().leave(message.payload.chatId);
@@ -234,6 +236,7 @@ export class EventListener {
           this.mainUI.updateTodoBadge(message.payload.pendingCount, message.payload?.overdueCount || 0);
           break;
         case 'GOTO_EMPTY_CHAT':
+          this.lastChat = '';
           this.chatChanged = true;
           ChatStripUI.getInstance().unmount();
           ActiveChatService.getInstance().leave('');
@@ -249,6 +252,10 @@ export class EventListener {
           this.mainUI.sendToIframe(message);
           break;
         case 'UPDATE_LABEL_EVENT':
+          this.mainUI.sendToIframe(message.payload?.number === this.currentUser?.id ? message : { type: 'LISTS_CHANGED' });
+          break;
+        case 'LISTS_CHANGED':
+        case 'LISTS_FOCUS':
           this.mainUI.sendToIframe(message);
           break;
         case 'CHAT_BUTTONS_CONFIG_UPDATED':
@@ -450,24 +457,28 @@ export class EventListener {
           response = await this.WAPro.pinChat(payload.chatId, payload.isPin);
           break;
 
+        case 'GET_LIST_NAME':
+          response = await this.WAPro.getListName(payload.listId, payload.expectedNumber);
+          break;
+
         case 'GET_LISTS':
-          response = await this.WAPro.getLists();
+          response = await this.WAPro.getLists(payload.expectedNumber, payload.revision);
           break;
 
         case 'CHANGE_LIST':
-          response = await changeList(payload.listId, payload.add, payload.remove);
+          response = await this.WAPro.changeList(payload.listId, payload.add, payload.remove, payload.expectedNumber);
           break;
 
         case 'CREATE_LIST':
-          response = await createList(payload.name, payload.color);
+          response = await this.WAPro.createList(payload.name, payload.color, payload.expectedNumber);
           break;
 
         case 'RENAME_LIST':
-          response = await renameList(payload.listId, payload.name);
+          response = await this.WAPro.renameList(payload.listId, payload.name, payload.expectedNumber);
           break;
 
         case 'DELETE_LIST':
-          response = await deleteList(payload.listId);
+          response = await this.WAPro.deleteList(payload.listId, payload.expectedNumber, payload.requested);
           break;
 
         case 'GET_CHAT_MESSAGES':

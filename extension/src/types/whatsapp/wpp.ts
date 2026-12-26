@@ -188,16 +188,16 @@ export interface WPPChat {
 
 export interface WPPLabels {
   getAllLabels(): Promise<any[]>;
-  addNewLabel(name: string, options?: { labelColor?: string }): Promise<any>;
+  addNewLabel(name: string, options?: { labelColor?: string | number }): Promise<any>;
   addOrRemoveLabels(contactId: string[], options?: any[]): Promise<any>;
-  editLabel(labelId: string, options?: { name?: string; labelColor?: string }): Promise<any>;
+  editLabel(labelId: string, options?: { name?: string; labelColor?: string | number }): Promise<any>;
   deleteLabel(labelId: string): Promise<any>;
-  createLabel(name: string, color?: string): Promise<any>;
+  createLabel(name: string, color?: string | number): Promise<any>;
 }
 
 export interface WPPLists {
   list(): Array<{ id: string; name: string; hexColor: string }>;
-  create(name: string, chatIds?: string[], color?: string): Promise<string>;
+  create(name: string, chatIds?: string[], color?: string | number): Promise<string>;
   addChats(listId: string, chatIds: string[]): Promise<void>;
   removeChats(listId: string, chatIds: string[]): Promise<void>;
   rename(listId: string, name: string): Promise<void>;
@@ -207,6 +207,9 @@ export interface WPPLists {
 
 /** A label or list of WhatsApp. `chats` are IDs of chats. */
 export interface WAList {
+  /** Includes Chat entries not yet in the chat store, for deletion checks. */
+  storedChats?: string[];
+  unreadable?: boolean;
   id: string;
   name: string;
   colorHex?: string;
@@ -216,6 +219,9 @@ export interface WAList {
 }
 
 export interface WAListState {
+  /** Time at which the page collected the label membership. */
+  readAt: number;
+  revision?: string;
   isEditable: boolean;
   /** Whether WhatsApp has any label, also one of its own filters. Without one it may not have loaded them. */
   hasLabels: boolean;
@@ -231,6 +237,7 @@ export interface WAListState {
 }
 
 export interface ListAnswer {
+  unknown?: boolean;
   id?: string;
   changed?: string[];
   error?: string;
@@ -328,8 +335,8 @@ export interface WAProInterface {
   getChatMessage(chatId: string, options?: any): Promise<ChatMessage[]>;
   getAllLabels(): Promise<any[]>;
   addOrRemoveLabels(contactId: string[], options?: any[]): Promise<any>;
-  editLabel(labelId: string, name: string, color?: string): Promise<boolean>;
+  editLabel(labelId: string, name: string, color?: string | number): Promise<boolean>;
   deleteLabel(labelId: string): Promise<any>;
-  createLabel(name: string, color?: string): Promise<any>;
+  createLabel(name: string, color?: string | number): Promise<any>;
   getLists(): Promise<WAListState | null>;
 }

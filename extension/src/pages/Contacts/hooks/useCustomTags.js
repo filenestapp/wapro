@@ -8,6 +8,7 @@ import { sameName } from '../../../services/tagLinks/compare';
 
 const PROBLEM_TEXTS = {
   notSaved: 'ctTagNotSaved',
+  renamed: 'ctTagRenamedBeforeDelete',
   notReady: 'ctTagLinkNotReady',
   notEditable: 'ctTagLinkNotEditable',
   nameTaken: 'ctTagLinkNameTaken',
@@ -68,7 +69,8 @@ export const useCustomTags = (setContacts, showAlert, t) => {
       return true;
     } catch (error) {
       debugLogger.error('A tag was not changed:', error);
-      const known = error instanceof TagLinkError ? PROBLEM_TEXTS[error.problem] : undefined;
+      const known = error instanceof TagLinkError
+        ? (error.creationPending ? 'ctTagCreationPending' : PROBLEM_TEXTS[error.problem]) : undefined;
       showAlert({ title: t('error'), message: known ? t(known) : errorText(error, t, t(failure)), type: 'error' });
       return false;
     }
@@ -91,11 +93,11 @@ export const useCustomTags = (setContacts, showAlert, t) => {
   }, 'failedToRenameTag'), [attempt, setContacts]);
 
   const deleteTag = useCallback((tag, alsoInWhatsApp) => attempt(async () => {
-    const { update, isLabelLeft } = await tagLinks.remove(tag, alsoInWhatsApp);
+    const { update, isLabelLeft, isDeletionPending } = await tagLinks.remove(tag, alsoInWhatsApp);
     setTags(present => present.filter(other => other.id !== tag.id));
     setSelectedTag(selected => (selected === tag.name ? null : selected));
     setContacts(update);
-    if (isLabelLeft) showAlert({ title: t('warning'), message: t('ctLabelLeft'), type: 'warning' });
+    if (isLabelLeft || isDeletionPending) showAlert({ title: t('warning'), message: t('ctLabelLeft'), type: 'warning' });
   }, 'failedToDeleteTag'), [attempt, setContacts, showAlert, t]);
 
   const setTagColor = useCallback((tag, color) => attempt(async () => {

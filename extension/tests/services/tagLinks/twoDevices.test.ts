@@ -14,6 +14,8 @@ import { contactSyncManager } from '../../../src/services/sync/contactSyncManage
 import { customTagSyncManager } from '../../../src/services/sync/customTagSyncManager';
 import { syncUserSettings } from '../../../src/services/sync/settingsSyncManager';
 import { TagLinks } from '../../../src/services/tagLinks';
+import { TAGS_EDITED_EVENT } from '../../../src/services/tagLinks/keys';
+import { isCloudSyncEnabled } from '../../../src/services/syncTimeManager';
 import whatsappService from '../../../src/services/whatsapp';
 import { closeAllDatabases, db, getCurrentDatabase, initializeDatabase, switchUserDatabase } from '../../../src/utils/database';
 import { invalidateContactCache } from '../../../src/utils/database/contactCache';
@@ -149,6 +151,175 @@ const expectSame = async () => {
   expect([...tags].filter(name => name !== label.name)).toEqual([]);
   return [...label.chats].sort();
 };
+
+it.each(['re-add', 'add after a break', 'remove after a break'])('compares a local tag edit before the cloud replies: %s', async action => {
+  const [a, b] = people;
+  const adding = action !== 'remove after a break';
+  const label = whatsapp.add('VIP', action === 'add after a break' ? [b] : [a, b]);
+  const panel = links[devices[0]];
+  use(devices[0]);
+  expect(await isCloudSyncEnabled()).toBe(true);
+  await panel.run();
+  const [tag] = await customTagService.list();
+  panel.start({ isRead: async () => true, read: readCloud });
+  const notified = vi.fn();
+  let release!: () => void;
+  const reply = new Promise<void>(resolve => { release = resolve; });
+  try {
+    if (action === 're-add') {
+      whatsapp.lists.get(label)!.chats.delete(a);
+      await panel.run();
+      await editTags(contactService, { id: a }, () => []);
+      later(31_000);
+    } else later(11 * 60_000);
+    window.addEventListener(TAGS_EDITED_EVENT, notified);
+    const patch = vi.fn();
+    vi.mocked(apiClient.request).mockImplementation(async (path, options) => {
+      if (options?.method === 'PATCH') {
+        patch(notified.mock.calls.length);
+        if (patch.mock.calls.length === 1) await reply;
+      }
+      return cloud.request(path, options);
+    });
+    const edit = editTags(contactService, { id: a }, () => adding ? ['VIP'] : []);
+    try {
+      await vi.waitFor(() => expect(patch).toHaveBeenCalled());
+      await panel.run();
+      expect(await taggedHere('VIP')).toEqual(adding ? [a, b] : [b]);
+      expect(whatsapp.members(label)).toEqual(adding ? [a, b] : [b]);
+      expect(patch).toHaveBeenCalledWith(1);
+    } finally {
+      release();
+      await edit;
+    }
+    await panel.run();
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(panel.getView().links[tag.id!]).toMatchObject({ removed: [], untagged: [] });
+  } finally {
+    window.removeEventListener(TAGS_EDITED_EVENT, notified);
+    panel.stop();
+  }
+});
+
+it('keeps a rolled-back tag edit out of both the panel and cloud', async () => {
+  const [a, b] = people;
+  use(devices[0]);
+  expect(await isCloudSyncEnabled()).toBe(true);
+  whatsapp.add('VIP', [b]);
+  const panel = links[devices[0]];
+  await panel.run();
+  panel.start({ isRead: async () => true, read: readCloud });
+  const notified = vi.fn();
+  window.addEventListener(TAGS_EDITED_EVENT, notified);
+  try {
+    const settings = getCurrentDatabase().settings;
+    const put = settings.put.bind(settings);
+    vi.spyOn(settings, 'put').mockImplementation(async row => {
+      const result = await put(row);
+      if (row.key.startsWith('tagLinkState:edit:')) throw new Error('No space');
+      return result;
+    });
+    cloud.requests = [];
+    await expect(editTags(contactService, { id: a }, () => ['VIP'])).rejects.toThrow('No space');
+    expect((await db.contacts.get(a))!.customData.customTags).toEqual([]);
+    expect(await settings.where('key').startsWith('tagLinkState:edit:').count()).toBe(0);
+    expect(notified).not.toHaveBeenCalled();
+    expect(cloud.requests.some(r => r.method === 'PATCH')).toBe(false);
+  } finally {
+    window.removeEventListener(TAGS_EDITED_EVENT, notified);
+    panel.stop();
+  }
+});
+
+it('asks after restarting with a refused removal outside the last membership', async () => {
+  const [a, b] = people;
+  use(devices[0]);
+  expect(await isCloudSyncEnabled()).toBe(true);
+  const label = whatsapp.add('VIP', [b]);
+  const panel = links[devices[0]];
+  await panel.run();
+  const [tag] = await customTagService.list();
+  whatsapp.lists.get(label)!.chats.add(a);
+  panel.start({ isRead: async () => true, read: readCloud });
+  try {
+    cloud.requests = [];
+    await editTags(contactService, { id: a }, () => ['VIP']);
+    await editTags(contactService, { id: a }, () => []);
+    expect(cloud.requests.filter(r => r.method === 'PATCH')).toHaveLength(2);
+    whatsapp.refusal = 'refused';
+    await panel.run();
+    expect(whatsapp.writes()).toMatchObject([{ type: 'CHANGE_LIST', payload: { remove: [a] } }]);
+    expect(panel.getView().links[tag.id!].isRefused).toBe(true);
+  } finally {
+    panel.stop();
+  }
+  whatsapp.refusal = null;
+  const restarted = new TagLinks();
+  restarted.start({ isRead: async () => true, read: readCloud });
+  try {
+    await restarted.run();
+    later(31_000);
+    await restarted.run();
+    expect(await taggedHere('VIP')).toEqual([b]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(restarted.getView().links[tag.id!].untagged).toEqual([a]);
+  } finally {
+    restarted.stop();
+  }
+});
+
+it.each(['timeout', 'unknown', 'partial'].flatMap(reply =>
+  ['restart', 'long idle'].map(gap => ({ reply, gap }))
+))('asks about an unconfirmed removal outside the last membership after $gap: $reply', async ({ reply, gap }) => {
+  const [a, b, c] = people;
+  use(devices[0]);
+  expect(await isCloudSyncEnabled()).toBe(true);
+  const label = whatsapp.add('VIP', [b]);
+  const panel = links[devices[0]];
+  await panel.run();
+  const [tag] = await customTagService.list();
+  const targets = reply === 'partial' ? [a, c] : [a];
+  const chats = whatsapp.lists.get(label)!.chats;
+  panel.start({ isRead: async () => true, read: readCloud });
+  try {
+    for (const id of targets) {
+      chats.add(id);
+      await editTags(contactService, { id }, () => ['VIP']);
+      await editTags(contactService, { id }, () => []);
+    }
+    vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+      if (type !== 'CHANGE_LIST') return whatsapp.request(type, payload);
+      whatsapp.requests.push({ type, payload });
+      if (reply === 'timeout') throw new Error('No reply');
+      if (reply === 'unknown') return { unknown: true };
+      chats.delete(c);
+      return { changed: [c] };
+    });
+    await panel.run();
+    expect(whatsapp.writes()).toMatchObject([{ payload: { remove: targets } }]);
+    expect((await db.settings.get(`tagLinkState:${tag.id}`))?.value).toMatchObject({ members: [b], pending: { [a]: false } });
+  } finally {
+    panel.stop();
+    vi.mocked(whatsappService.request).mockImplementation(whatsapp.request);
+  }
+  if (gap === 'long idle') later(11 * 60_000);
+  const next = gap === 'restart' ? new TagLinks() : panel;
+  next.start({ isRead: async () => true, read: readCloud });
+  try {
+    await next.run();
+    later(31_000);
+    await next.run();
+    expect(await taggedHere('VIP')).toEqual([b]);
+    expect(cloud.contacts.get(a)!.customData.customTags).toEqual([]);
+    expect(whatsapp.members(label)).toEqual([a, b]);
+    expect(whatsapp.writes()).toHaveLength(1);
+    expect(next.getView().links[tag.id!].untagged).toEqual([a]);
+  } finally {
+    next.stop();
+  }
+});
 
 it('two devices that see a new label at the same moment make one tag', async () => {
   whatsapp.add('VIP', [people[0]]);

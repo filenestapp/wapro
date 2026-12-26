@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
 import Modal from '../../../components/ui/Modal';
 import Switch from '../../../components/ui/Switch';
+import { tagLinks } from '../../../services/tagLinks';
 import { useTranslation } from '../../../hooks/useTranslation';
 
 const focus = 'outline-none focus-visible:ring-2 focus-visible:ring-[#5B3BEA] dark:focus-visible:ring-[#7C63F7]';
@@ -105,7 +106,7 @@ const TagRow = ({ tag, count, link, namesOf, canEdit, isKnown, isWhatsAppClosed,
       ))}
       {link?.on && link.unknownChats > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">{t('ctTagUnknownChats', { count: link.unknownChats })}</p>}
       {link?.on && link.noChat > 0 && <p className="mt-1 text-xs text-gray-600 dark:text-gray-300">{t('ctTagNoChat', { count: link.noChat })}</p>}
-      {link?.isRefused && <p className="mt-1 text-xs text-[#B45309] dark:text-amber-300">{t('ctTagRefused')}</p>}
+      {(link?.isPending || link?.isRefused) && <p className="mt-1 text-xs text-[#B45309] dark:text-amber-300">{t(link.isPending ? 'ctTagPending' : 'ctTagRefused')}</p>}
     </li>
   );
 };
@@ -149,6 +150,7 @@ const TagManager = ({ tags, contacts, links, canEdit, onAdd, onRename, onColor, 
   const { t } = useTranslation();
   const [name, setName] = useState('');
   const [deleting, setDeleting] = useState(null);
+  useEffect(() => { tagLinks.refresh(); }, []);
   const count = (tag) => contacts.filter((contact) => contact.customData?.customTags?.includes(tag.name)).length;
   const namesOf = (ids) => ids.slice(0, NAMES_SHOWN)
     .map((id) => contacts.find((contact) => contact.id === id)?.contactInfo?.name || id.split('@')[0])

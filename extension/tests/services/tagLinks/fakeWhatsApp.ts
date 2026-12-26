@@ -1,3 +1,5 @@
+import { sameName } from '../../../src/services/tagLinks/compare';
+
 /** The labels of a WhatsApp account as the panel sees them. All devices of the number share it. */
 export class FakeWhatsApp {
   chats = new Set<string>();
@@ -24,7 +26,7 @@ export class FakeWhatsApp {
   }
 
   members = (id: string): string[] => [...this.lists.get(id)!.chats].sort();
-  writes = () => this.requests.filter(({ type }) => type !== 'GET_LISTS');
+  writes = () => this.requests.filter(({ type }) => type !== 'GET_LISTS' && type !== 'GET_LIST_NAME');
 
   request = async (type: string, payload: any = {}): Promise<any> => {
     this.requests.push({ type, payload: structuredClone(payload) });
@@ -37,22 +39,30 @@ export class FakeWhatsApp {
   };
 
   private answer(type: string, payload: any): any {
+    if (type === 'GET_LIST_NAME') return this.lists.get(payload.listId)?.name ?? null;
     if (type === 'GET_LISTS') {
       if (!this.isLoaded) return null;
       return {
+        readAt: Date.now(),
         isEditable: this.isEditable,
         hasLabels: this.hasLabels,
         chatIds: [...this.chats],
         removedChats: { ...this.removedChats },
         linked: { ...this.linked },
         page: this.page,
-        lists: [...this.lists].map(([id, { name, chats, isPreset = false }]) => ({ id, name, isPreset, chats: [...chats].filter(chat => this.chats.has(chat)) })),
+        lists: [...this.lists].map(([id, { name, chats, isPreset = false }]) => ({ id, name, isPreset, storedChats: [...chats].sort(), chats: [...chats].filter(chat => this.chats.has(chat)) })),
       };
     }
     if (this.refusal) return { error: this.refusal };
     const list = this.lists.get(payload.listId);
     if (type === 'CREATE_LIST') return { id: this.add(payload.name) };
-    if (type === 'DELETE_LIST') { this.lists.delete(payload.listId); return {}; }
+    if (type === 'DELETE_LIST') {
+      const expected = payload.requested;
+      if (!list || (expected && (!sameName(list.name, expected.name) ||
+        JSON.stringify(this.members(payload.listId)) !== JSON.stringify(expected.chats)))) return { unknown: true };
+      this.lists.delete(payload.listId);
+      return {};
+    }
     if (!list) return { error: 'list_not_found' };
     if (type === 'RENAME_LIST') {
       if (this.isDeaf) return { error: 'not_renamed' };

@@ -1,3 +1,4 @@
+import { BEFORE_TAG_EDIT } from '../../../services/tagLinks/localEdits';
 import { TAGS_EDITED_EVENT } from '../../../services/tagLinks/keys';
 import { DefaultCustomData } from '../../../utils/functions';
 
@@ -6,11 +7,13 @@ import { DefaultCustomData } from '../../../utils/functions';
  * A contact that was deleted elsewhere while the page was open is added again with these fields.
  * `isQuiet`: the tags are being compared with WhatsApp already.
  */
-export const editContact = async (contactService, contact, fields, { isQuiet = false, ...options } = {}) => {
+export const editContact = async (contactService, contact, fields, { isQuiet = false, check, ...options } = {}) => {
   const stored = await contactService.get(contact.id);
+  check?.();
   if (!options.keepDeleted && !stored) {
     await contactService.create({ id: contact.id, contactInfo: contact.contactInfo, customData: DefaultCustomData() });
   }
+  check?.();
   await contactService.updateCustomData(contact.id, fields, options);
   if (fields.customTags && !isQuiet) {
     window.dispatchEvent(new CustomEvent(TAGS_EDITED_EVENT, {
@@ -21,11 +24,42 @@ export const editContact = async (contactService, contact, fields, { isQuiet = f
 
 /** Changes the tags that the contact has now, not those on the page. Returns the new ones. */
 export const editTags = async (contactService, contact, change, options) => {
+  if (contactService.editStoredTags) return contactService.editStoredTags(contact, change);
+  const detail = {};
+  if (!options?.isQuiet) window.dispatchEvent(new CustomEvent(BEFORE_TAG_EDIT, { detail }));
   const stored = await contactService.get(contact.id);
+  detail.check?.();
   // The sync has just deleted it.
   if (!stored && options?.keepDeleted) return [];
+  if (detail.prepare) {
+    const edit = await detail.prepare;
+    edit.check();
+    if (!stored) {
+      const current = await contactService.get(contact.id);
+      edit.check();
+      if (!current) await contactService.create({ id: contact.id, contactInfo: contact.contactInfo, customData: DefaultCustomData() });
+      edit.check();
+    }
+    let before, after;
+    await contactService.updateCustomData(contact.id, {}, {
+      ...options,
+      tagEdit: {
+        ...edit,
+        apply(current) {
+          edit.check();
+          before = current.customData.customTags ?? [];
+          after = [...new Set(change(before))];
+          return after;
+        },
+        committed() {
+          window.dispatchEvent(new CustomEvent(TAGS_EDITED_EVENT, { detail: { id: contact.id, before, after, links: detail.links } }));
+        },
+      },
+    });
+    return after ?? [];
+  }
   const customTags = [...new Set(change(stored?.customData?.customTags || []))];
-  await editContact(contactService, contact, { customTags }, options);
+  await editContact(contactService, contact, { customTags }, { ...options, check: detail.check });
   return customTags;
 };
 

@@ -2,7 +2,7 @@ import ActionsConfig from '../../../config/actionsConfig';
 import { debugLogger } from '../../../utils/debug';
 import { getFilteredContact } from '../../common';
 import { DefaultCustomData } from '../../functions';
-import type { ContactFilter } from '../../../services/dataProviders/types';
+import type { ContactFilter, ContactUpdateOptions } from '../../../services/dataProviders/types';
 import type { DbContact, WAContact } from '../../../types/whatsapp';
 import type { WAProDatabase } from '../schema';
 import type { LogFn } from '../logger';
@@ -108,6 +108,26 @@ export const createContactOps = ({ db, log }: Deps) => ({
       await log('error', `Failed to update contact: ${id}`, { error: error.message });
       throw error;
     }
+  },
+
+  async editContactTags(id: string, edit: NonNullable<ContactUpdateOptions['tagEdit']>) {
+    const saved = await db.transaction('rw', db.contacts, db.settings, db.customTags, async () => {
+      if (edit.tag && (await db.customTags.get(edit.tag.id))?.name !== edit.tag.name) return null;
+      const link = edit.linkKey ? (await db.settings.get(edit.linkKey))?.value : undefined;
+      const before = await db.contacts.get(id);
+      if (!before) return null;
+      const customTags = edit.apply(before, link);
+      const changed = await db.contacts.update(id, {
+        customData: { ...before.customData, customTags }, updatedAt: new Date(),
+      });
+      if (changed && edit.saved) await edit.saved(db, before, (await db.contacts.get(id))!);
+      return changed ? { before, customTags } : null;
+    });
+    if (saved) {
+      invalidateContactCache();
+      edit.committed?.();
+    }
+    return saved;
   },
 
   async updateContactCustomData(id: string, updateDatas: { [key: string]: any }, contactInfo?: WAContact): Promise<boolean> {
