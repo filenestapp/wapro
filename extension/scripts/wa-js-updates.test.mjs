@@ -23,10 +23,7 @@ with open('calls', 'a') as log:
 def read(path, default):
     return json.loads(Path(path).read_text()) if Path(path).exists() else default
 fields = dict(args[i+1].split('=', 1) for i, a in enumerate(args) if a == '-f')
-if args[:2] == ['issue','list']:
-    assert args[args.index('--author')+1] == 'app/github-actions'
-    print(json.dumps(read('issues', [])))
-elif args[:2] == ['workflow','run']:
+if args[:2] == ['workflow','run']:
     assert args[2:] == ['ci.yml','--ref','${branch}']
     if os.getenv('INTERRUPT'): sys.exit('Interrupted before CI dispatch')
     head = subprocess.check_output(['git', '--git-dir=remote.git', 'rev-parse', 'refs/heads/${branch}'], text=True).strip()
@@ -48,16 +45,24 @@ elif args[0] == 'api':
     elif '/runs/1/artifacts?name=wa-js-1' in url:
         print('{"artifacts":[{"name":"wa-js-1","id":42,"size_in_bytes":1000}]}')
     elif url.endswith('/artifacts/42/zip'): sys.stdout.buffer.write(Path('files.zip').read_bytes())
+    elif '/issues?' in url:
+        assert 'creator=github-actions%5Bbot%5D' in url and 'state=all' in url and 'per_page=100' in url
+        assert '--paginate' in args and '--slurp' in args
+        items = read('issues', [])
+        print(json.dumps([items[i:i+100] for i in range(0,len(items),100)]))
     elif '/issues' in url:
-        if not fields: print(json.dumps(read('issues', [])[0])); sys.exit()
+        items = read('issues', [])
+        if url.endswith('/issues'):
+            item = dict(number=7, title=fields['title'], user=dict(login='github-actions[bot]'))
+            items.insert(0, item)
+        else:
+            item = next(i for i in items if url.endswith('/'+str(i['number'])))
+            if not fields: print(json.dumps(item)); sys.exit()
+            assert 'title' not in fields
         if os.getenv('STOP') == 'save' and Path('remote.git/pushed').exists():
             sys.exit('Issue save failed after push')
-        if url.endswith('/issues'): item = dict(number=7, title=fields['title'], state='OPEN')
-        else:
-            assert url.endswith('/issues/7')
-            item = read('issues', [])[0]
-        item.update(body=fields['body'], state='OPEN')
-        Path('issues').write_text(json.dumps([item]))
+        item.update(body=fields['body'], state='open')
+        Path('issues').write_text(json.dumps(items))
         print(json.dumps(item))
     elif '/pulls?' in url:
         print(json.dumps([p for p in read('prs', []) if 'state=all' in url or 'state='+p['state'] in url]))
@@ -199,6 +204,7 @@ test('one commit on main, one Issue and PR, no repeated proposal, then refresh o
   assert.match(pr.title, /\(Closes #7\)/);
   assert.ok(pr.body.includes('compare/' + 'a'.repeat(40) + '...' + next));
   assert.match(pr.body, /--verify/);
+  assert.match(pr.body, /--verify` runs code from WA-JS and its packages\. Run it in a temporary copy of the repository with no credentials in the environment\./);
   assert.match(pr.body, /real WhatsApp Web/);
   assert.match(f.issue(), /pull\/9/);
 });
@@ -392,4 +398,139 @@ test('verify the exact commit against WA-JS main before publication', t => {
   f.env.STATUS = 'identical';
   f.publish();
   assert.ok(f.head());
+});
+
+function editPR(f, edit) {
+  const [pr] = JSON.parse(f.read('prs'));
+  pr.body = edit(pr.body);
+  f.write('prs', JSON.stringify([pr]));
+  return pr.body;
+}
+
+test('clear only the previous proposal’s review ticks and keep moved lines, notes and deletions', t => {
+  const f = setup(t);
+  f.publish();
+  const before = editPR(f, body => {
+    const lines = body.split('\n');
+    const checks = lines.filter(line => line.startsWith('- [ ]'));
+    assert.equal(checks.length, 3);
+    const rest = lines.filter(line => !checks.includes(line));
+    return [
+      checks[1].replace('[ ]', '[X]') + ' Tested on Monday.',
+      '- [x] Before merging, verify the release notes.',
+      ...rest,
+      '  ' + checks[0].replace('[ ]', '[x]') + ' See my notes.',
+      '  Keep this explanation.',
+      '- [x] My own check',
+    ].join('\r\n');
+  });
+  f.env.PROPOSED = f.head();
+  f.publish();
+  assert.equal(JSON.parse(f.read('prs'))[0].body, before);
+  f.env.PROPOSED = '';
+  f.env.SHA = next;
+  f.publish();
+  const after = JSON.parse(f.read('prs'))[0].body;
+  const outside = body => body.replace(/<!-- wa-js-updates -->[\s\S]*?<!-- \/wa-js-updates -->/, '');
+  assert.equal(outside(after), outside(before).replace('[X]', '[ ]').replace('  - [x]', '  - [ ]'));
+  assert.ok(after.includes(next));
+});
+
+test('an interrupted refresh clears old ticks once, even if the final Issue save fails', t => {
+  const f = setup(t);
+  f.publish();
+  const tick = body => body.replaceAll('- [ ]', '- [x]');
+  const checked = editPR(f, tick);
+  f.env.SHA = next;
+  f.env.INTERRUPT = '1';
+  assert.throws(() => f.publish(), /Interrupted before CI dispatch/);
+  assert.equal(JSON.parse(f.read('prs'))[0].body, checked);
+  delete f.env.INTERRUPT;
+  f.env.PROPOSED = f.head();
+  f.write('remote.git/pushed', '');
+  f.env.STOP = 'save';
+  assert.throws(() => f.publish(), /Issue save failed after push/);
+  const refreshed = JSON.parse(f.read('prs'))[0].body;
+  assert.ok(refreshed.includes(next));
+  assert.equal(refreshed.match(/^- \[ \]/gm)?.length, 3);
+  const reviewedAgain = editPR(f, tick);
+  delete f.env.STOP;
+  f.publish();
+  assert.equal(JSON.parse(f.read('prs'))[0].body, reviewedAgain);
+  assert.equal(f.read('calls').match(/pulls\/9 -X PATCH/g)?.length, 1);
+});
+
+test('keep a renamed bot Issue beyond the first page and ignore a PR with the marker', t => {
+  const f = setup(t);
+  f.publish();
+  const [issue] = JSON.parse(f.read('issues'));
+  const unrelated = Array.from({ length: 100 }, (_, number) => ({
+    ...issue, number: 100 + number, body: 'Unrelated',
+  }));
+  unrelated[0] = { ...issue, number: 99, pull_request: {} };
+  f.write('issues', JSON.stringify([...unrelated, { ...issue, title: 'My tracking notes' }]));
+  f.env.SHA = next;
+  f.publish();
+  const items = JSON.parse(f.read('issues'));
+  assert.equal(items.length, 101);
+  assert.deepEqual(items.slice(0, 100), unrelated);
+  assert.equal(items[100].title, 'My tracking notes');
+  assert.ok(items[100].body.includes(next));
+  assert.ok(f.read('prs').includes(next));
+  assert.doesNotMatch(f.read('calls'), /--search/);
+});
+
+test('ignore another author’s Issue even if its marker and title match', t => {
+  const f = setup(t);
+  const human = { number: 5, title: 'Update the bundled WA-JS', body: '<!-- wa-js-updates -->\nKeep me',
+    state: 'open', user: { login: 'someone' } };
+  f.write('issues', JSON.stringify([human]));
+  f.publish();
+  const [bot, untouched] = JSON.parse(f.read('issues'));
+  assert.deepEqual(untouched, human);
+  assert.equal(bot.user.login, 'github-actions[bot]');
+  assert.match(JSON.parse(f.read('prs'))[0].title, /Closes #7/);
+});
+
+test('preserve manual text on a moved check inside the update section', t => {
+  const f = setup(t);
+  f.publish();
+  let moved;
+  editPR(f, body => {
+    const lines = body.split('\n');
+    const [check] = lines.splice(lines.findIndex(line => line.startsWith('- [ ] CI')), 1);
+    moved = check.replace('[ ] CI', '[x] CI (including desktop)') + ' I used `--ref ' + target + '`.';
+    lines.splice(lines.indexOf('<!-- /wa-js-updates -->'), 0, moved, '- [x] Checked a second account.');
+    return lines.join('\n');
+  });
+  f.env.SHA = next;
+  f.publish();
+  const body = JSON.parse(f.read('prs'))[0].body;
+  assert.ok(body.includes(moved.replace('[x]', '[ ]') + '\n- [x] Checked a second account.'));
+});
+
+test('leave all review lines alone when a person removes the markers', t => {
+  const f = setup(t);
+  f.publish();
+  const checks = body => body.split('## Reviewer Agent Sign-Off Checklist')[1];
+  const edited = editPR(f, body => body.replaceAll(' <!-- wa-js-review -->', '').replaceAll('[ ]', '[x]'));
+  f.env.SHA = next;
+  f.publish();
+  const [pr] = JSON.parse(f.read('prs'));
+  assert.ok(pr.body.includes(next));
+  assert.equal(checks(pr.body), checks(edited));
+});
+
+test('reuse the weekly bot Issue and preserve notes after its single marker', t => {
+  const f = setup(t);
+  const notes = 'The extension bundles WA-JS 4.8.6.\n\nReview notes.';
+  f.write('issues', JSON.stringify([{ number: 42, title: 'Update the bundled WA-JS', state: 'open',
+    user: { login: 'github-actions[bot]' }, body: '<!-- wa-js-updates -->\n' + notes }]));
+  f.publish();
+  const issues = JSON.parse(f.read('issues'));
+  assert.equal(issues.length, 1);
+  assert.equal(issues[0].number, 42);
+  assert.ok(issues[0].body.endsWith(notes));
+  assert.match(issues[0].body, /ready for review/);
+  assert.match(JSON.parse(f.read('prs'))[0].title, /Closes #42/);
 });

@@ -22,6 +22,7 @@ RUNS = f"https://github.com/{REPO}/actions/runs/"
 PULLS = f"repos/{REPO}/pulls"
 FILTER = f"base=main&head={REPO.split('/')[0]}:{BRANCH}"
 APPROVAL = "If the pull request checks are waiting for approval, press **Approve workflows to run**."
+CHECK = "<!-- wa-js-review -->"
 RECORD = "vendor/wa-js/source.json"
 FILES = {
     "bundle": "content/wapro.js",
@@ -122,17 +123,15 @@ def artifact(target):
 
 
 def issue():
-    issues = json.loads(run("gh", "issue", "list", "--author", "app/github-actions",
-                            "--state", "all", "--limit", "200", "--search", f'in:title "{TITLE}"',
-                            "--json", "number,title,body,state"))
-    matches = [i for i in issues if i["title"] == TITLE and MARKER in i["body"]]
-    existing = next((i for i in matches if i["state"] == "OPEN"), matches[0] if matches else None)
+    bot = "github-actions[bot]"
+    query = urlencode({"state": "all", "creator": bot, "per_page": 100})
+    pages = json.loads(run("gh", "api", f"repos/{REPO}/issues?{query}", "--paginate", "--slurp"))
+    matches = [i for page in pages for i in page if "pull_request" not in i
+               and i["user"]["login"] == bot and MARKER in (i["body"] or "")]
+    existing = next((i for i in matches if i["state"] == "open"), matches[0] if matches else None)
     body = existing["body"] if existing else ""
     saved = re.search(re.escape(MARKER) + r"\s*<!-- wa-js-state: (\{.*\}) -->", body)
-    if saved:
-        return existing, json.loads(saved[1])
-    legacy = re.search(r"<!-- wa-js-head: ([0-9a-f]{40}) -->", body)
-    return existing, {"head": legacy[1] if legacy else ""}
+    return existing, json.loads(saved[1]) if saved else {}
 
 
 def replace_section(body, section):
@@ -149,7 +148,7 @@ def report(existing, message, state):
     url += f"/{existing['number']}"
     old = json.loads(run("gh", "api", url))["body"]
     if END not in old and "wa-js-state:" not in old and old.count(MARKER) == 1:
-        # Preserve unmarked notes in an older Issue.
+        # The weekly workflow wrote only an opening marker. Keep all text after it.
         old = old.replace(MARKER, MARKER + END)
     updated = replace_section(old, body)
     if updated == old and body not in old:
@@ -167,9 +166,36 @@ def prepare(files, target):
                "commit-tree", run("git", "write-tree"), "-p", "HEAD", "-m", f"{TITLE} to {target}")
 
 
+def refresh_pr(body, target, compare, link):
+    # The PR text records what was reviewed even if the push or Issue save was interrupted.
+    section = body.partition(MARKER)[2].partition(END)[0]
+    previous = re.search(r"^\[Build and test run\].*?npm run update:wa-js -- --ref ([0-9a-f]{40})`", section, re.M)
+    if not previous or previous[1] == target:
+        return body
+    # Update only the generated references, including when notes or tasks moved into the section.
+    section = section[:previous.start(1)] + target + section[previous.end(1):]
+    for label, url in (("Compare the WA-JS commits", compare), ("Build and test run", link)):
+        prefix = f"[{label}]("
+        section = re.sub("^" + re.escape(prefix) + r"[^)\r\n]+", prefix + url, section, count=1, flags=re.M)
+    updated = replace_section(body, MARKER + section + END)
+    if updated == body:
+        return body
+
+    task = r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[[xX]\]([ \t]+[^\r\n]*)"
+    return re.sub(task, lambda m: m[1] + "[ ]" + m[2] if CHECK in m[2] else m[0], updated, flags=re.M)
+
+
 def pull_request(number, target, link):
-    title = f"{TITLE} (Closes #{number})"
     compare = f"https://github.com/{UPSTREAM}/compare/{CURRENT['commit']}...{target}"
+    prs = json.loads(run("gh", "api", f"{PULLS}?state=open&{FILTER}"))
+    if prs:
+        pr = prs[0]
+        body = refresh_pr(pr["body"] or "", target, compare, link)
+        if body != (pr["body"] or ""):
+            run("gh", "api", f"{PULLS}/{pr['number']}", "-X", "PATCH", "-f", f"body={body}")
+        return pr["html_url"]
+
+    title = f"{TITLE} (Closes #{number})"
     section = f"""{MARKER}
 ## Summary of Changes
 
@@ -186,14 +212,6 @@ Only the bundled files, licenses, patch and source record are in scope.
 
 {APPROVAL}
 {END}"""
-    prs = json.loads(run("gh", "api", f"{PULLS}?state=open&{FILTER}"))
-    if prs:
-        pr = prs[0]
-        body = replace_section(pr["body"] or "", section)
-        if body != (pr["body"] or ""):
-            run("gh", "api", f"{PULLS}/{pr['number']}", "-X", "PATCH", "-f", f"body={body}")
-        return pr["html_url"]
-
     body = f"""## Linked Issue
 
 Closes #{number}
@@ -202,9 +220,9 @@ Closes #{number}
 
 ## Reviewer Agent Sign-Off Checklist
 
-- [ ] A reviewer runs `npm run update:wa-js -- --verify` in `extension/` and checks the changes.
-- [ ] Before merging, sign in to the real WhatsApp Web, read chats and send a message to your own number. CI cannot do this check.
-- [ ] CI and independent review pass on the current commit."""
+- [ ] A reviewer runs `npm run update:wa-js -- --verify` in `extension/` and checks the changes. `--verify` runs code from WA-JS and its packages. Run it in a temporary copy of the repository with no credentials in the environment. {CHECK}
+- [ ] Before merging, sign in to the real WhatsApp Web, read chats and send a message to your own number. CI cannot do this check. {CHECK}
+- [ ] CI and independent review pass on the current commit. {CHECK}"""
     fields = ["-f", f"title={title}", "-f", f"body={body}"]
     result = subprocess.run(["gh", "api", PULLS, "-f", "base=main", "-f", f"head={BRANCH}",
                              *fields, "--jq", ".html_url"], capture_output=True, text=True)

@@ -18,6 +18,9 @@ npm run update:wa-js -- --ref v4.8.6    # build a tag or a full commit SHA
 npm run update:wa-js -- --verify        # rebuild the recorded commit and compare, change nothing
 ```
 
+`--verify` runs code from WA-JS and its packages. Run it in a temporary copy of
+the repository with no credentials in the environment.
+
 An update applies the WAPro changes to the new commit, builds it, and writes the
 bundle, the notices, `THIRD-PARTY-LICENSES`, `LICENSE`, the changes and
 `source.json` together. When the changes conflict, the command stops and names a
