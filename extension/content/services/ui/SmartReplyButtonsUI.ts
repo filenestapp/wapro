@@ -115,8 +115,8 @@ export class SmartReplyButtonsUI extends Singleton<SmartReplyButtonsUI> {
   }
 
   // Stop AI Assistant waiting animation (delegated to AIAssistantManager)
-  public stopAIAssistantAnimation(clearInput: boolean = true, chatId?: string): void {
-    this.aiAssistantManager.stopAnimation(clearInput, chatId);
+  public stopAIAssistantAnimation(): void {
+    this.aiAssistantManager.stopAnimation();
   }
 
   // Get AbortSignal for current AI Assistant request (delegated to AIAssistantManager)

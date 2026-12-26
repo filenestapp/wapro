@@ -48,7 +48,7 @@ const switched = () => posted.mock.calls.filter(([m]: any) => m.type === 'UPDATE
 beforeEach(async () => {
   vi.useFakeTimers();
   document.body.innerHTML = '<div id="main"><footer><div contenteditable="true"></div></footer></div>';
-  wa = { getActiveChatId: vi.fn(async () => openChat), sendMessage: vi.fn(), setInputText: vi.fn() };
+  wa = { getActiveChatId: vi.fn(async () => openChat), sendMessage: vi.fn(async () => ({ messageSendResult: 'OK' })), setInputText: vi.fn() };
   vi.spyOn(PermissionService.getInstance(), 'has').mockReturnValue(true);
   vi.spyOn(QuickReplyManager.getInstance(), 'getKnowledgeEntriesFromIframe')
     .mockResolvedValue({ knowledgeEntries: [{ title: 'Price', answer: 'Ten euros' }] });

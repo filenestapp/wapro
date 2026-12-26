@@ -6,12 +6,13 @@ import { TableEditor, TableData } from '../editors/TableEditor';
 import { FieldEditor, EditableField } from '../editors/FieldEditor';
 import type { WAProService } from '../../WAProService';
 import { createWAProProxy } from '../../../utils/waProProxy';
+import { sendText } from '../../../utils/sendText';
 import { iframeWorkflowService } from '../../iframeWorkflowService';
 import { t } from '../../../services/i18nService';
 import { TranslationCacheService } from '../../TranslationCacheService';
 import { ButtonStateManager } from '../../../utils/buttonStateManager';
 import { postMessageToWindow } from '../../../utils/utils';
-import type { ChatMessage, messageSendResult, WorkflowContext } from '../../../../src/types/whatsapp';
+import type { ChatMessage, WorkflowContext } from '../../../../src/types/whatsapp';
 import { flowFailureText } from '../../../utils/failureText';
 
 /**
@@ -1438,24 +1439,8 @@ export class ModalManager extends Singleton<ModalManager> {
     };
   }
 
-  /**
-   * Send WhatsApp message. Throws if WhatsApp refused it. After any other error it may have left already, so it is 'unsure'.
-   */
-  private async sendWhatsAppMessage(
-    chatId: string, message: string, quotedMessage?: string
-  ): Promise<'sent' | 'sentWithoutQuote' | 'unsure'> {
-    let answer: messageSendResult | undefined;
-    try {
-      answer = await this.waPro.sendMessage(chatId, message, quotedMessage ? { quotedMsg: quotedMessage } : undefined);
-    } catch (error) {
-      debugLogger.error('[ModalManager] No answer after sending a WhatsApp message:', error);
-      return 'unsure';
-    }
-    const said: unknown = answer?.messageSendResult;
-    if (said === 'OK') return answer?.quotedMsgFallback ? 'sentWithoutQuote' : 'sent';
-    debugLogger.error('[ModalManager] WhatsApp message not sent:', said);
-    if (typeof said === 'string' && /^(ERROR_(?!NETWORK$|UNKNOWN$)|Message send failed)/.test(said)) throw said;
-    return 'unsure';
+  private sendWhatsAppMessage(chatId: string, message: string, quotedMessage?: string) {
+    return sendText(this.waPro, chatId, message, quotedMessage);
   }
 
   /**

@@ -5,7 +5,7 @@ import { toast } from '../../utils/toastUtils';
 import { ensureWAProUI } from '../../utils/waProUI';
 import { t } from '../i18nService';
 import { PermissionService } from '../PermissionService';
-import { KnowledgeEntry, QuickReplyManager } from '../smartReply/managers/QuickReplyManager';
+import { isTextReply, KnowledgeEntry, QuickReplyManager } from '../smartReply/managers/QuickReplyManager';
 
 const COMPOSE_SELECTOR = 'footer [contenteditable="true"]';
 const CACHE_MS = 30_000;
@@ -20,9 +20,7 @@ export function parseSlashQuery(text: string): string | null {
 /** Quick replies whose title starts with the query come first, then other matches. */
 export function rankQuickReplies(entries: KnowledgeEntry[], query: string, limit = MAX_ITEMS): KnowledgeEntry[] {
   const q = query.toLowerCase();
-  // Workflow replies store a workflow id in `answer`, which must never be pasted into a chat.
-  const isText = (entry: KnowledgeEntry) => (entry.answerType || entry.type || 'text') === 'text';
-  const textEntries = entries.filter((entry) => isText(entry) && entry.title);
+  const textEntries = entries.filter((entry) => isTextReply(entry) && entry.title);
   if (!q) return textEntries.slice(0, limit);
   const starts: KnowledgeEntry[] = [];
   const contains: KnowledgeEntry[] = [];

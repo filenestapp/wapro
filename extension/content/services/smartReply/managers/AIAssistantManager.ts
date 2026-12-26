@@ -6,7 +6,9 @@ import { ApiProxyService } from '../../ApiProxyService';
 import { t as contentT } from '../../i18nService';
 import { WAProService } from '../../WAProService';
 import { postMessageToWindow } from '../../../utils/utils';
-import { isSameChatId } from '../../message/autoReplyDecision.mjs';
+
+/** Later than this the waiting text is not shown any more. */
+const WAITING_TEXT_MS = 3000;
 
 /**
  * AIAssistantManager - Manages AI Assistant state and animation
@@ -26,7 +28,8 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
   // Animation state
   private animating: boolean = false;
   private buttonRef?: HTMLElement;
-  private animationChatId: string = '';
+  /** Takes the waiting text out of the message box again. */
+  private removeWaitingText?: () => void;
 
   // Cancellation state
   private abortController?: AbortController;
@@ -156,7 +159,6 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
     const targetChatId = chatId || this.chatId;
     this.animating = true;
     this.buttonRef = button;
-    this.animationChatId = targetChatId;
 
     const iconSpan = button.querySelector('.wa-plus-icon') as HTMLElement;
     const textSpan = button.querySelector('span:last-child') as HTMLElement;
@@ -175,10 +177,17 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
       ).join('');
     }
 
-    // Set input text to show waiting message
-    if (this.waPro && targetChatId && isSameChatId(this.chatId, targetChatId)) {
+    // Show the waiting message in the message box, if the user is not writing there
+    const { waPro } = this;
+    if (waPro && targetChatId) {
       const waitingText = contentT('aiAssistantThinking') || '🤖 AI is thinking...';
-      this.waPro.setInputText(waitingText, targetChatId);
+      const failed = (error: unknown) => debugLogger.warn('[AIAssistantManager] Waiting text not changed:', error);
+      const filled = waPro.fillEmptyInput(waitingText, targetChatId, Date.now() + WAITING_TEXT_MS).catch(failed);
+      this.removeWaitingText = () => {
+        filled.then(result => {
+          if (result && result !== 'OCCUPIED') return waPro.removeInputText(waitingText, targetChatId);
+        }).catch(failed);
+      };
     }
 
     // Create AbortController for cancellation
@@ -195,10 +204,9 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
   /**
    * Stop AI Assistant waiting animation
    */
-  stopAnimation(clearInput: boolean = true, chatId?: string): void {
+  stopAnimation(): void {
     if (!this.animating || !this.buttonRef) return;
 
-    const targetChatId = chatId || this.animationChatId || this.chatId;
     this.animating = false;
     const button = this.buttonRef;
     const iconSpan = button.querySelector('.wa-plus-icon') as HTMLElement;
@@ -215,10 +223,8 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
       textSpan.textContent = originalText;
     }
 
-    // Clear input text unless the caller intentionally replaced it with a draft.
-    if (clearInput && this.waPro && targetChatId && isSameChatId(this.chatId, targetChatId)) {
-      this.waPro.setInputText('', targetChatId);
-    }
+    this.removeWaitingText?.();
+    this.removeWaitingText = undefined;
 
     // Clear cancel timeout
     if (this.cancelTimeout) {
@@ -234,7 +240,6 @@ export class AIAssistantManager extends Singleton<AIAssistantManager> {
 
     // Clear AbortController
     this.abortController = undefined;
-    this.animationChatId = '';
   }
 
   /**
