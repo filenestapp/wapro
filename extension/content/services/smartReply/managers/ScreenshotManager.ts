@@ -103,8 +103,9 @@ export class ScreenshotManager extends Singleton<ScreenshotManager> {
       // Try to send via WAPro
       if (this.waPro && this.waPro.sendFileMessage) {
         const caption = selectedRegion.caption || '';
-        await this.waPro.sendFileMessage(this.chatId, file, caption);
-        toast.success(t('screenshotRegionSent'));
+        const result = await this.waPro.sendFileMessage(this.chatId, file, caption).catch(() => undefined);
+        if (result?.messageSendResult === 'OK') toast.success(t('screenshotRegionSent'));
+        else toast.error(t(result?.outcome === 'failed' ? 'screenshotRegionFailed' : 'companionReplyUnsure'));
       } else {
         // Fallback: Try clipboard first
         await this.fallbackMethods(blob);

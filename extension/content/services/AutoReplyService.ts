@@ -824,8 +824,8 @@ export class AutoReplyService extends Singleton<AutoReplyService> {
       }
 
       debugLogger.log('AutoReplyService: Sending auto-reply to:', chatId);
-      await this.WAPro.sendMessage(chatId, message);
-      debugLogger.log('AutoReplyService: Auto-reply sent successfully');
+      const result = await this.WAPro.sendMessage(chatId, message);
+      debugLogger.log('AutoReplyService: Auto-reply outcome', result?.outcome);
     } catch (error) {
       debugLogger.error('AutoReplyService: Failed to send auto-reply', error);
       throw error;

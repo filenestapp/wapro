@@ -112,7 +112,7 @@ it('requires OK for text success and preserves the network error shown to the us
   for (const code of ['ERROR_UNKNOWN', 'ERROR_EXPIRED', 'ERROR_CANCELLED', 'ERROR_UPLOAD', 'other', 'ERROR_NETWORK', 'OK']) {
     sendTextMessage.mockResolvedValueOnce({ id: 'm', ack: 1, sendMsgResult: { messageSendResult: code, t: 42 } })
     const expected = ['OK', 'ERROR_NETWORK'].includes(code) ? code : 'Message send no result'
-    expect(await service.sendMessage(contacts[0], 'Hello')).toEqual({ id: 'm', ack: 1, messageSendResult: expected, t: 42 })
+    expect(await service.sendMessage(contacts[0], 'Hello')).toEqual({ outcome: code === 'OK' ? 'sent' : 'unconfirmed', id: 'm', ack: 1, messageSendResult: expected, t: 42 })
   }
 })
 
@@ -167,7 +167,7 @@ it('only accepts an explicit OK result for a file, including after registration'
     expect((await service.sendFileMessage(contacts[0], file)).messageSendResult).toBe('Message send no result')
   }
   sendFileMessage.mockResolvedValueOnce({ id: 'sent', ack: 1, sendMsgResult: { messageSendResult: 'OK', t: 42 } })
-  expect(await service.sendFileMessage(contacts[0], file)).toEqual({ id: 'sent', ack: 1, messageSendResult: 'OK', t: 42 })
+  expect(await service.sendFileMessage(contacts[0], file)).toEqual({ outcome: 'sent', id: 'sent', ack: 1, messageSendResult: 'OK', t: 42 })
 })
 
 it('fails before queueing when a send method is missing or the data URL is invalid', async () => {
@@ -228,14 +228,26 @@ it('uses the fallback for empty validation errors', async () => {
   ;(window as any).WPP = { chat: { sendTextMessage } }
   const service = WAProService.getInstance()
   for (const id of contacts.slice(0, 2)) {
-    expect(await service.sendMessage(id, 'Hello')).toEqual({ messageSendResult: 'Unknown error', ack: 0, id: '', t: 0 })
+    expect(await service.sendMessage(id, 'Hello')).toEqual({ outcome: 'failed', messageSendResult: 'Unknown error', ack: 0, id: '', t: 0 })
   }
 })
 
 it('a message that the content script did not hand over has failed', async () => {
-  page = () => false
+  page = method => method === 'openChat'
   expect(await send({ contactIds: contacts.slice(0, 1) })).toMatchObject({ status: 'completed', failedCount: 1 })
   expect((await results())[0]).toContain('Failed to send text message')
+})
+
+it.each([null, false])('sends exactly once when openChatBottom returns %s', async opened => {
+  const openChatBottom = vi.fn().mockResolvedValue(opened)
+  const sendTextMessage = vi.fn().mockResolvedValue({ id: 'sent', sendMsgResult: { messageSendResult: 'OK' } })
+  ;(window as any).WPP = { chat: { openChatBottom, sendTextMessage } }
+  const service = WAProService.getInstance()
+  page = (method, [id, text]) => method === 'openChat' ? service.openChat(id) : service.sendMessage(id, text)
+  expect(await send({ contactIds: contacts.slice(0, 1) })).toMatchObject({ successCount: 1, failedCount: 0 })
+  expect(asked).toEqual(['openChat', 'sendMessage'])
+  expect(openChatBottom).toHaveBeenCalledExactlyOnceWith(contacts[0])
+  expect(sendTextMessage).toHaveBeenCalledExactlyOnceWith(contacts[0], 'Hello', undefined)
 })
 
 it.each([
@@ -262,4 +274,22 @@ it.each([
   expect((await db.campaigns.toArray())[0]).toMatchObject(failureReason ? { status: 'paused', failureReason } : { status: 'completed' })
   expect(await results()).toEqual([...unconfirmed.slice(0, used), ...Array(rows - used).fill('pending')])
   expect(alert).toHaveBeenLastCalledWith(expect.objectContaining({ message: text }))
+})
+
+it('counts an openChat timeout as failed and never sends when the chat opens late', async () => {
+  let finish!: () => void
+  page = method => method === 'openChat' ? new Promise(resolve => { finish = () => resolve(true) }) : { messageSendResult: 'OK' }
+  await send({ contactIds: contacts.slice(0, 1) })
+  finish()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  expect(asked).toEqual(['openChat'])
+  expect((await results())[0]).toContain('timed out')
+})
+
+it('keeps a lookup failure in campaign history as its original text', async () => {
+  const reason = 'The account LID is unavailable'
+  ;(window as any).WPP = { chat: { sendTextMessage: vi.fn().mockRejectedValue(Object.assign(new Error(reason), { code: 'send_lookup_failed' })) } }
+  page = (method, [id, text]) => method === 'openChat' ? true : WAProService.getInstance().sendMessage(id, text)
+  await send({ contactIds: contacts.slice(0, 1) })
+  expect(await results()).toEqual([reason])
 })

@@ -992,9 +992,10 @@ export class MessageService extends Singleton<MessageService> {
           return;
         }
 
-        await this.WAPro.sendMessage(chatId, callAutoReplyConfig.customMessage);
-        debugLogger.log('[CallStateChange] Sent custom call auto-reply', {
+        const result = await this.WAPro.sendMessage(chatId, callAutoReplyConfig.customMessage);
+        debugLogger.log('[CallStateChange] Custom call auto-reply outcome', {
           chatId,
+          delivery: result?.outcome,
           outcome: callAutoReplyConfig.outcome,
         });
         return;

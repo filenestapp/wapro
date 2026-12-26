@@ -95,6 +95,7 @@ it('a result is sent through the page script, and without the quote if the origi
 });
 
 it.each([
+  ['an invalid recipient', () => Promise.reject(Object.assign(new Error('Invalid recipient'), { code: 'invalid_wid' })), /Invalid recipient/],
   ['an error without a code', () => Promise.reject(new Error('an error without a code')), /not clear/],
   ['an expired result', async () => ({ ...taken, sendMsgResult: { messageSendResult: 'ERROR_EXPIRED' } }), /not clear/],
   ['an unknown error', async () => ({ ...taken, sendMsgResult: { messageSendResult: 'ERROR_UNKNOWN' } }), /not clear/],

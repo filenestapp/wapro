@@ -106,6 +106,7 @@ export interface ServerChatMessage {
 }
 
 export interface messageSendResult {
+  outcome?: 'sent' | 'failed' | 'unconfirmed';
   ack?: number;
   messageSendResult?: string;
   id?: string;

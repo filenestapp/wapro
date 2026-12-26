@@ -131,6 +131,15 @@ describe('suggested replies', () => {
     expect(host.send).toHaveBeenCalledTimes(1)
   })
 
+  it('shows a definite refusal without sending it again', async () => {
+    await desk.write(ANA)
+    host.send.mockResolvedValue('failed')
+    await desk.send(ANA)
+    expect(desk.get(ANA).step).toBe('failed')
+    await desk.send(ANA)
+    expect(host.send).toHaveBeenCalledOnce()
+  })
+
   it('is not sure when WhatsApp takes long, and says when it was sent after all', async () => {
     const answer = later<boolean>()
     host.send.mockReturnValue(answer.promise)

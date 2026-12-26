@@ -1,6 +1,6 @@
 import type { SuggestedText } from '../message/MessageService';
 
-export type ReplyStep = 'idle' | 'setup' | 'writing' | 'ready' | 'sending' | 'sent' | 'unsure';
+export type ReplyStep = 'idle' | 'setup' | 'writing' | 'ready' | 'sending' | 'sent' | 'unsure' | 'failed';
 
 export interface ReplyState {
   step: ReplyStep;
@@ -33,7 +33,7 @@ export interface ReplyHost {
   /** Returns why it did not. After `signal` it does nothing any more. */
   fill(chatId: string, text: string, signal: AbortSignal): Promise<string | undefined>;
   /** True if WhatsApp has confirmed it. False says nothing about whether it was sent. */
-  send(chatId: string, text: string): Promise<boolean>;
+  send(chatId: string, text: string): Promise<boolean | 'failed'>;
   isOpen(chatId: string): Promise<boolean>;
   lastMessage(chatId: string): Promise<LastMessage | undefined>;
   onChange(chatId: string): void;
@@ -125,7 +125,7 @@ export class ReplyDesk {
 
   async fill(chatId: string): Promise<boolean> {
     const state = this.get(chatId);
-    if ((state.step !== 'ready' && state.step !== 'unsure') || state.filling || !state.text.trim()) return false;
+    if ((state.step !== 'ready' && state.step !== 'unsure' && state.step !== 'failed') || state.filling || !state.text.trim()) return false;
     const round = this.round;
     const filling = Symbol(chatId);
     this.set(chatId, { ...state, filling, notice: '' });
@@ -166,10 +166,12 @@ export class ReplyDesk {
     };
     const sent = this.host.send(chatId, text).catch(() => false);
     const inTime = await within(sent, SEND_WAIT_MS);
-    finish(inTime === true ? 'sent' : 'unsure');
+    finish(inTime === true ? 'sent' : inTime === 'failed' ? 'failed' : 'unsure');
     if (inTime !== 'late') return;
     void sent.then(confirmed => {
-      if (confirmed && this.get(chatId).step === 'unsure' && this.get(chatId).text === text) finish('sent');
+      if (confirmed && this.get(chatId).step === 'unsure' && this.get(chatId).text === text) {
+        finish(confirmed === true ? 'sent' : 'failed');
+      }
     });
   }
 

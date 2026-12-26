@@ -172,6 +172,8 @@ describe('what the suggested reply does in WhatsApp', () => {
   it('counts a message as sent only when WhatsApp says so', async () => {
     expect(await replyHost.send(ANA, 'text')).toBe(true)
     expect(wa.sendMessage.mock.calls).toEqual([[ANA, 'text']])
+    wa.sendMessage.mockResolvedValue({ outcome: 'failed', messageSendResult: 'Invalid recipient' })
+    expect(await replyHost.send(ANA, 'text')).toBe('failed')
     for (const messageSendResult of ['Message send no result', 'ERROR_NETWORK', undefined]) {
       wa.sendMessage.mockResolvedValue({ messageSendResult })
       expect(await replyHost.send(ANA, 'text')).toBe(false)
