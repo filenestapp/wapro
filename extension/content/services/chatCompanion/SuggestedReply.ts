@@ -55,10 +55,10 @@ export class SuggestedReply {
     }
     if (this.box) this.box.readOnly = step === 'sending';
     this.element.setAttribute('aria-busy', String(step === 'writing' || step === 'sending'));
-    const about = step === 'sent' ? 'companionReplySent' : step === 'unsure' ? 'companionReplyUnsure'
+    const about = step === 'failed' ? 'quickReplySendFailed' : step === 'sent' ? 'companionReplySent' : step === 'unsure' ? 'companionReplyUnsure'
       : step === 'ready' && newer ? 'companionReplyNewer' : '';
     this.notice.textContent = [about, notice, this.asking && 'companionReplyReplace'].filter(Boolean).map(key => t(key as string)).join('\n');
-    this.notice.classList.toggle('is-warning', this.asking || !!notice || step === 'unsure' || (step === 'ready' && newer));
+    this.notice.classList.toggle('is-warning', this.asking || !!notice || step === 'unsure' || step === 'failed' || (step === 'ready' && newer));
 
     const focused = this.actions.contains(document.activeElement) ? (document.activeElement as HTMLElement).dataset.act : undefined;
     this.actions.replaceChildren(...this.buttons(state));
@@ -113,7 +113,7 @@ export class SuggestedReply {
       group.append(act('write', kind, label, () => {
         if (!calm()) return;
         const now = this.desk.get(this.chatId);
-        const changed = (step === 'ready' || step === 'unsure') && !!now.text.trim() && now.text.trim() !== now.written.trim();
+        const changed = (step === 'ready' || step === 'unsure' || step === 'failed') && !!now.text.trim() && now.text.trim() !== now.written.trim();
         if (changed && !this.asking) this.ask(true);
         else {
           this.asking = false;
@@ -139,6 +139,7 @@ export class SuggestedReply {
         return [node];
       }
       case 'sent': return [...missing(), write('link', 'companionReplyAnother')];
+      case 'failed':
       case 'unsure': return [...missing(), fill(), write('link', 'companionReplyAgain')];
       case 'ready': {
         const send = act('send', 'primary', newer ? 'companionSendAnyway' : 'companionSend', () => {

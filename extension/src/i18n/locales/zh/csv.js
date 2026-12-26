@@ -4,7 +4,7 @@ export default {
     campaignFilesElsewhere: '此活动有文件未上传到云端，请在创建活动的设备上发送。',
     csvRecoveryBlocked: '无法核对原始 CSV 行，已停止恢复。请先核对聊天记录，再重新导入尚未发送的行。',
     sendUnconfirmed: '无法确认是否已送达。请先查看聊天记录，再决定是否重新发送。',
-    campaignNoAnswer: 'WhatsApp 连续几条消息没有回应，已暂停发送。这些人可能已经收到消息，继续发送时不会再发给他们。请查看与他们的聊天记录，确认 WhatsApp 正常后再继续。',
+    campaignNoAnswer: 'WhatsApp 连续多次没有回应，已暂停发送。部分联系人可能已收到消息。请先查看聊天记录，确认 WhatsApp 运行正常。恢复发送时只会发送待处理的消息。',
     campaignOffline: '没有网络连接，已暂停发送。请在恢复连接后继续。',
     campaignScheduleMissed: '计划时间已过，当时无法发送。请检查后再决定是否继续。',
     campaignUnconfirmed: '有 {count} 条消息 WhatsApp 没有回应，对方可能已经收到。再次发送前请先查看聊天记录。',

@@ -19,8 +19,8 @@ export const createReplyHost = (wa: () => WAProService): Omit<ReplyHost, 'onChan
   write: async (chatId, signal) => messages().suggestReply(wa(), chatId, signal),
   fill: async (chatId, text, signal) => messages().fillReply(wa(), chatId, text, signal, Date.now() + FILL_WAIT_MS),
   async send(chatId, text) {
-    const { messageSendResult } = await wa().sendMessage(chatId, text);
-    return messageSendResult === 'OK';
+    const result = await wa().sendMessage(chatId, text);
+    return result?.outcome === 'failed' ? 'failed' : result?.messageSendResult === 'OK';
   },
   isOpen: async chatId => isSameChatId(await wa().getActiveChatId(), chatId),
   async lastMessage(chatId) {

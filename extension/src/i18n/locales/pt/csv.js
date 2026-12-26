@@ -4,7 +4,7 @@ export default {
     campaignFilesElsewhere: 'Um arquivo desta campanha não foi enviado para a nuvem. Envie a campanha pelo dispositivo em que você a criou.',
     csvRecoveryBlocked: 'Não foi possível verificar as linhas originais do CSV. Confira as conversas e importe apenas as linhas não enviadas.',
     sendUnconfirmed: 'Não foi possível confirmar a entrega. Confira a conversa antes de reenviar a mensagem.',
-    campaignNoAnswer: 'O WhatsApp não respondeu a várias mensagens seguidas e o envio foi pausado. Essas pessoas podem ter recebido a mensagem, e ela não será enviada de novo a elas ao continuar. Verifique as conversas e se o WhatsApp está funcionando e depois continue.',
+    campaignNoAnswer: 'O envio foi pausado porque o WhatsApp não respondeu várias vezes seguidas. Alguns destinatários podem ter recebido a mensagem. Confira as conversas e veja se o WhatsApp está funcionando. Ao retomar o envio, só as mensagens pendentes serão enviadas.',
     campaignOffline: 'Não há conexão com a internet e o envio foi pausado. Continue quando a conexão voltar.',
     campaignScheduleMissed: 'O horário previsto passou enquanto não era possível enviar. Confira a campanha e continue se ainda quiser enviá-la.',
     campaignUnconfirmed: 'O WhatsApp não respondeu para {count} mensagens. Elas podem ter chegado. Verifique as conversas antes de enviá-las de novo.',

@@ -60,10 +60,28 @@ describe('MessageForwardingService', () => {
     expect(forwardMessages).toHaveBeenCalledOnce();
     expect(error).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/not certain.*Slow/));
     // A real failure of the same rule is another thing to know.
-    forwardMessages.mockRejectedValue(new Error('not a member'));
+    forwardMessages.mockResolvedValue(['m10']);
     await service.handleNewMessage({ ...message, id: 'm10', serialized: 'm10' });
     expect(error).toHaveBeenCalledTimes(2);
     expect(error.mock.lastCall![0]).toMatch(/not forwarded.*Slow/);
+  });
+
+  it.each([
+    ['lost answer', async () => { throw new Error('connection lost'); }, 1],
+    ['no result', async () => undefined, 1],
+    ['refused', async () => ['m'], 2],
+    ['not queued', async () => ({ outcome: 'failed', messageSendResult: 'Missing chat' }), 2],
+    ['sent', async () => [], 1],
+  ] as const)('only releases a definitely failed forward: %s', async (_, answer, count) => {
+    const rule = { id: 'r', name: 'Forward', enabled: true, sourceChatId: '1@g.us', targetChatId: '2@g.us', matchers: [{ messageTypes: ['chat'] }] };
+    vi.spyOn(ApiProxyService.getInstance(), 'sendToIframe').mockResolvedValue({ payload: { rules: [rule] } } as any);
+    const service = MessageForwardingService.getInstance();
+    const forwardMessages = vi.fn(answer);
+    service.initialize({ forwardMessages });
+    const message = { id: 'm', chatId: '1@g.us', type: 'chat', body: 'x', fromMe: false };
+    await service.handleNewMessage(message);
+    await service.handleNewMessage(message);
+    expect(forwardMessages).toHaveBeenCalledTimes(count);
   });
 
   it('shows the failures of two rules at once', async () => {

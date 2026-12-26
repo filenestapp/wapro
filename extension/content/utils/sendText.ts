@@ -13,6 +13,6 @@ export async function sendText(waPro: any, chatId: string, message: string, quot
   const said: unknown = answer?.messageSendResult;
   if (said === 'OK') return answer?.quotedMsgFallback ? 'sentWithoutQuote' : 'sent';
   debugLogger.error('WhatsApp message not sent:', said);
-  if (typeof said === 'string' && /^(ERROR_(?!NETWORK$|UNKNOWN$)|Message send failed)/.test(said)) throw said;
+  if (answer?.outcome === 'failed') throw said;
   return 'unsure';
 }

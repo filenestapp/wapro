@@ -2,7 +2,6 @@ import { Singleton } from '../../utils/Singleton';
 import { debugLogger } from '../../utils/debug';
 import { ApiProxyService } from '../ApiProxyService';
 import { watchPanel } from '../panelCover';
-import { NO_ANSWER } from '../../../src/utils/noAnswer';
 import { t } from '../i18nService';
 import { ERROR_TOAST_MIN_DURATION_MS, toast } from '../../utils/toastUtils';
 import {
@@ -62,15 +61,17 @@ export class MessageForwardingService extends Singleton<MessageForwardingService
           targetChatId: rule.targetChatId,
           messageId,
         });
-        await this.waPro.forwardMessages(rule.targetChatId, [messageId], {
+        const result = await this.waPro.forwardMessages(rule.targetChatId, [messageId], {
           displayCaptionText: true,
         });
+        // WA-JS lists the failures. Each invocation here forwards exactly one message.
+        if (Array.isArray(result) && result.length === 0) continue;
+        const failed = Array.isArray(result) ? result.length === 1 : result?.outcome === 'failed';
+        if (failed) this.forwardedKeys.delete(dedupeKey);
+        this.tellFailure(rule, failed ? 'forwardFailed' : 'forwardUnsure');
       } catch (error) {
-        // Without an answer WhatsApp may have forwarded it, so it is not tried a second time.
-        const isUnsure = (error as { code?: string } | null)?.code === NO_ANSWER;
-        if (!isUnsure) this.forwardedKeys.delete(dedupeKey);
-        debugLogger.error('[MessageForwarding] Failed to forward message:', error);
-        this.tellFailure(rule, isUnsure ? 'forwardUnsure' : 'forwardFailed');
+        debugLogger.error('[MessageForwarding] Forwarding was not confirmed:', error);
+        this.tellFailure(rule, 'forwardUnsure');
       }
     }
   }

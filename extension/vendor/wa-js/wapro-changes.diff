@@ -1,3 +1,127 @@
+diff --git a/src/chat/functions/find.ts b/src/chat/functions/find.ts
+index c08d379073ec5f65977fe22fc61d4acd1294ef53..8c533a715ca4c321e6a605131eccd95e03d04220 100644
+--- a/src/chat/functions/find.ts
++++ b/src/chat/functions/find.ts
+@@ -15,6 +15,7 @@
+  */
+ 
+ import { assertGetChat, assertWid } from '../../assert';
++import { ChatLookupError } from '../../util/errors';
+ import { queryWidExists } from '../../contact/functions/queryWidExists';
+ import {
+   ChatModel,
+@@ -78,7 +79,7 @@ export async function find(
+   const result = await findOrCreateLatestChat(target, originType);
+ 
+   if (!result?.chat?.id) {
+-    throw new Error(`Failed to find or create chat for ${wid.toString()}`);
++    throw new ChatLookupError(`Failed to find or create chat for ${wid.toString()}`);
+   }
+ 
+   // result.chat is a plain object, not a ChatModel instance
+@@ -87,7 +88,7 @@ export async function find(
+   const chat = ChatStore.get(result.chat.id);
+ 
+   if (!chat) {
+-    throw new Error(`Chat not found in ChatStore for ${wid.toString()}`);
++    throw new ChatLookupError(`Chat not found in ChatStore for ${wid.toString()}`);
+   }
+ 
+   if (chat.id.isGroup()) {
+diff --git a/src/chat/functions/forwardMessages.ts b/src/chat/functions/forwardMessages.ts
+index a0462766a402964cb1d98ef27050db58130cf52b..91b6bf32df94e89377946aa737879b0fcfba2168 100644
+--- a/src/chat/functions/forwardMessages.ts
++++ b/src/chat/functions/forwardMessages.ts
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++import { beforeQueue } from '../../util/errors';
+ import { assertFindChat } from '../../assert';
+ import { ensureLazyModule } from '../../loader';
+ import { WPPError } from '../../util';
+@@ -45,7 +46,7 @@ export async function forwardMessages(
+   msgsId: string[] | MsgKey[] | MsgModel[],
+   options: ForwardMessagesOptions = {}
+ ): Promise<Array<any>> {
+-  const chat = await assertFindChat(toChatId);
++  const chat = await assertFindChat(toChatId).catch(beforeQueue);
+   const msgs: MsgModel[] = [];
+ 
+   for (const msg of msgsId) {
+diff --git a/src/chat/functions/sendFileMessage.ts b/src/chat/functions/sendFileMessage.ts
+index 76e77739c326e3c50579c3a7ba1b06ad181dc34f..be569375caf1500b225ad20b8e59f89101c80628 100644
+--- a/src/chat/functions/sendFileMessage.ts
++++ b/src/chat/functions/sendFileMessage.ts
+@@ -16,6 +16,7 @@
+ 
+ import Debug from 'debug';
+ 
++import { beforeQueue } from '../../util/errors';
+ import { assertFindChat } from '../../assert';
+ import * as loader from '../../loader';
+ import {
+@@ -282,7 +283,7 @@ export async function sendFileMessage(
+       id: createWid(STATUS_JID),
+     });
+   } else {
+-    chat = await assertFindChat(chatId);
++    chat = await assertFindChat(chatId).catch(beforeQueue);
+   }
+ 
+   const file = await convertToFile(content, options.mimetype, options.filename);
+@@ -375,7 +376,7 @@ export async function sendFileMessage(
+       isCaptionByUser: options.caption != undefined,
+     },
+     options
+-  );
++  ).catch(beforeQueue);
+ 
+   if ((options as any).buttons) {
+     // The interactive header needs the media kind (document/image/video)
+@@ -400,7 +401,11 @@ export async function sendFileMessage(
+     await markIsRead(chat.id).catch(() => null);
+   }
+ 
+-  await mediaPrep.waitForPrep();
++  try {
++    await mediaPrep.waitForPrep();
++  } catch (error: any) {
++    throw new WPPError('file_prep_failed', error?.message || String(error));
++  }
+   const mediaData =
+     (mediaPrep as any)._mediaData || (mediaPrep as any).mediaData;
+   if ((options as any)?.isPtv) {
+diff --git a/src/chat/functions/sendRawMessage.ts b/src/chat/functions/sendRawMessage.ts
+index c0177394c01dd53ad8254799273651a004b336e9..f538f051dfa542161f74730c462c863680b23c7d 100644
+--- a/src/chat/functions/sendRawMessage.ts
++++ b/src/chat/functions/sendRawMessage.ts
+@@ -16,6 +16,7 @@
+ 
+ import Debug from 'debug';
+ 
++import { beforeQueue } from '../../util/errors';
+ import { assertFindChat } from '../../assert';
+ import { getAnnouncementGroup } from '../../community';
+ import { WPPError } from '../../util';
+@@ -55,7 +56,7 @@ export async function sendRawMessage(
+     ...options,
+   };
+ 
+-  const chat = await assertFindChat(chatId);
++  const chat = await assertFindChat(chatId).catch(beforeQueue);
+ 
+   /**
+    * When the group is groupType 'COMMUNITY', its a instance of a group created, you can
+@@ -72,7 +73,7 @@ export async function sendRawMessage(
+     }
+   }
+ 
+-  rawMessage = await prepareRawMessage(chat, rawMessage, options);
++  rawMessage = await prepareRawMessage(chat, rawMessage, options).catch(beforeQueue);
+ 
+   if (options.markIsRead) {
+     debug(`marking chat is read before send message`);
 diff --git a/src/config/defaultConfig.ts b/src/config/defaultConfig.ts
 index 4773270a1a576195e2efe21140208723ff5dc4bb..ccaaba7893fedb7bd3834645e9d54f2a6ee0ee14 100644
 --- a/src/config/defaultConfig.ts
@@ -113,6 +237,38 @@ index fb456ff20d8ade1539d2cb56e7f08de21ea81da3..f31be0c4833ac3aa0dd174df6c1810bc
  
  function registerRequireAuthEvent() {
    let fired = false;
+diff --git a/src/conn/functions/getMyUserLid.ts b/src/conn/functions/getMyUserLid.ts
+index 9678251e22bfd132558cd91bc1cfa6e03a7e12b5..92bf91c7b42c85cb8c58251930d6f3508177fc5e 100644
+--- a/src/conn/functions/getMyUserLid.ts
++++ b/src/conn/functions/getMyUserLid.ts
+@@ -14,6 +14,7 @@
+  * limitations under the License.
+  */
+ 
++import { ChatLookupError } from '../../util/errors';
+ import { UserPrefs, Wid } from '../../whatsapp';
+ 
+ /**
+@@ -28,7 +29,11 @@ import { UserPrefs, Wid } from '../../whatsapp';
+ export function getMyUserLid(): Wid {
+   const userPrefs = UserPrefs;
+   if (typeof userPrefs?.getMeLidUserOrThrow === 'function') {
+-    return userPrefs.getMeLidUserOrThrow();
++    try {
++      return userPrefs.getMeLidUserOrThrow();
++    } catch (error: any) {
++      throw new ChatLookupError(error?.message || String(error));
++    }
+   }
+ 
+   if (typeof userPrefs?.getMaybeMeLidUser === 'function') {
+@@ -38,5 +43,5 @@ export function getMyUserLid(): Wid {
+     }
+   }
+ 
+-  throw new Error('The account LID is unavailable');
++  throw new ChatLookupError('The account LID is unavailable');
+ }
 diff --git a/src/conn/functions/isAuthenticated.ts b/src/conn/functions/isAuthenticated.ts
 index 4b1d7a1653749a5edcf2d22865560080b2b0ce87..4676149d0e6d85079b1bf58b25f5d8fc321dfee5 100644
 --- a/src/conn/functions/isAuthenticated.ts
@@ -428,6 +584,24 @@ index e17ee4d88ea9f7d79c28cbde313e467f371719b3..94cbe97a82abff486fd437727a1b291d
  
      if (typeof entry?.factory === 'function') {
        // Not run yet: read its code instead of running it.
+diff --git a/src/util/errors.ts b/src/util/errors.ts
+index 87ce9cc9746ca1aaba8fb500b1ad2915df0ec8f0..ad6148dced2dd3c6f3fdbb2f053c7251a125fee6 100644
+--- a/src/util/errors.ts
++++ b/src/util/errors.ts
+@@ -30,3 +30,13 @@ export class WPPError extends Error {
+     }
+   }
+ }
++
++/** A lookup can also run after a send, for example to hydrate a carousel. */
++export class ChatLookupError extends Error {}
++
++export function beforeQueue(error: unknown): never {
++  if (error instanceof ChatLookupError) {
++    throw new WPPError('send_lookup_failed', error.message);
++  }
++  throw error;
++}
 diff --git a/src/util/linkPreview.ts b/src/util/linkPreview.ts
 index 1bd565e5f55e379aeb513f6a89b743530890a6ab..10376a383109c7d79f4d28d11ea9aa577ddf4c95 100644
 --- a/src/util/linkPreview.ts

@@ -106,6 +106,9 @@ export interface ServerChatMessage {
 }
 
 export interface messageSendResult {
+  outcome?: 'sent' | 'failed' | 'unconfirmed';
+  /** The page never answered openChat, so the text was never submitted. */
+  openChatUnanswered?: true;
   ack?: number;
   messageSendResult?: string;
   id?: string;

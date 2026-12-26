@@ -69,7 +69,7 @@ describe('a quick reply that runs a flow', () => {
 describe('a quick reply that is sent directly', () => {
   it.each([
     ['is sent', async () => ({ messageSendResult: 'OK' }), undefined],
-    ['is refused', async () => ({ messageSendResult: 'ERROR_EXPIRED' }), en.quickReplySendFailed],
+    ['is refused', async () => ({ outcome: 'failed', messageSendResult: 'Invalid WID' }), en.quickReplySendFailed],
     ['has no clear result', async () => ({ messageSendResult: 'ERROR_UNKNOWN' }), en.companionReplyUnsure],
     ['gets no answer', async () => { throw new Error('timed out'); }, en.companionReplyUnsure],
     ['is not connected', async () => 'OFFLINE', en.companionReplyUnsure],

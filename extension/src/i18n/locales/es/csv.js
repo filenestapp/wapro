@@ -4,7 +4,7 @@ export default {
     campaignFilesElsewhere: 'Un archivo de esta campaña no se subió. Envía la campaña desde el dispositivo donde la creaste.',
     csvRecoveryBlocked: 'No se pudieron verificar las filas originales del CSV. Revisa tus chats e importa solo las filas no enviadas.',
     sendUnconfirmed: 'No se pudo confirmar la entrega. Revisa el chat antes de volver a enviar el mensaje.',
-    campaignNoAnswer: 'WhatsApp no respondió a varios mensajes seguidos y el envío se pausó. Es posible que estas personas hayan recibido el mensaje, y no se les enviará de nuevo al continuar. Revisa sus chats y que WhatsApp funcione, y luego continúa.',
+    campaignNoAnswer: 'El envío se pausó porque WhatsApp no respondió varias veces seguidas. Puede que algunos destinatarios hayan recibido el mensaje. Revisa los chats y comprueba que WhatsApp funcione. Al reanudar el envío, solo se enviarán los mensajes pendientes.',
     campaignOffline: 'No hay conexión a internet y el envío se pausó. Continúa cuando vuelvas a tener conexión.',
     campaignScheduleMissed: 'La hora prevista pasó mientras no se podía enviar. Revisa la campaña y continúala si aún quieres enviarla.',
     campaignUnconfirmed: 'WhatsApp no respondió para {count} mensajes. Es posible que hayan llegado. Revisa los chats antes de enviarlos de nuevo.',

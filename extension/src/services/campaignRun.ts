@@ -1,4 +1,4 @@
-import type { CampaignContactRecord, DbCampaign } from '../types/whatsapp';
+import type { CampaignContactRecord, DbCampaign, messageSendResult } from '../types/whatsapp';
 import { getCurrentDatabase } from '../utils/database';
 import { convertArrayToMapFormat, convertContactIdToKey } from '../utils/common';
 import { debugLogger } from '../utils/debug';
@@ -17,10 +17,7 @@ export class RunEnded extends Error {
 }
 
 /** What WhatsApp answers to a send request. */
-export interface SendAnswer { messageSendResult?: string; id?: string; ack?: number }
-
-/** WhatsApp has the message, but does not say that it was sent. It may send it later, for example after a lost connection. */
-const UNSURE_ANSWERS = ['ERROR_NETWORK', 'Message send no result'];
+export type SendAnswer = messageSendResult;
 
 /** The error for an answer without a result: the request was not carried out. */
 export const notSent = (message: string) => Object.assign(new Error(message), { answered: true });
@@ -120,7 +117,7 @@ export class CampaignRun {
   private release?: () => void;
   private unpublished = false;
   private claimed = false;
-  /** How many messages in a row WhatsApp got without answering. */
+  /** Consecutive requests without an answer, including attempts to open the chat. */
   private unanswered = 0;
 
   constructor(private readonly campaignId: string, private readonly session?: DispatchSession) {}
@@ -201,9 +198,8 @@ export class CampaignRun {
     let outcome: Omit<SendOutcome, 'campaign'>;
     try {
       const answer = await request(take);
-      const { messageSendResult = '' } = answer;
-      outcome = UNSURE_ANSWERS.includes(messageSendResult) ? { result: 'unknown' }
-        : { result: messageSendResult === 'OK' ? 'success' : 'failed', answer };
+      outcome = answer.outcome === 'failed' ? { result: 'failed', answer }
+        : answer.messageSendResult === 'OK' ? { result: 'success', answer } : { result: 'unknown' };
     } catch (error) {
       if (gone) return { result: 'taken', campaign: await this.read() };
       if (error instanceof RunEnded) throw error;
@@ -214,8 +210,8 @@ export class CampaignRun {
     }
 
     const { result, answer } = outcome;
-    // A message that was not handed over says nothing about WhatsApp.
-    if (taken) this.unanswered = result === 'unknown' ? this.unanswered + 1 : 0;
+    // An opening timeout is a definite failure for this recipient but still counts toward the pause.
+    if (taken) this.unanswered = result === 'unknown' || answer?.openChatUnanswered ? this.unanswered + 1 : 0;
     const campaign = await this.record(slot, result === 'unknown' ? {} : {
       status: result === 'success' ? 'success' : 'failed',
       error: result === 'success' ? undefined : answer?.messageSendResult || 'Message send result was not OK',

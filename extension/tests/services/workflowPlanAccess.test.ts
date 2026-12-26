@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WAProService } from '../../content/services/WAProService';
+import { packagedChat } from '../../scripts/wa-js-send-fixture.mjs';
 import { workflowService } from '../../src/services/workflowService';
 import { APIError, apiClient } from '../../src/services/apiClient';
 import { isDispatching } from '../../src/services/bulkDispatchSession';
@@ -1005,7 +1007,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       });
 
       it.each([
-        ['has failed', () => ({ messageSendResult: 'ERROR_UNKNOWN' })],
+        ['has failed', () => ({ outcome: 'failed', messageSendResult: 'Invalid recipient' })],
         ['has no answer', () => { throw new Error('Request timeout'); }],
       ])('goes on when a single recipient %s', async (_, fail) => {
         let asked = 0;
@@ -1015,7 +1017,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       });
 
       it('ends when nobody got the first one', async () => {
-        answer(() => ({ messageSendResult: 'ERROR_UNKNOWN' }));
+        answer(() => ({ outcome: 'failed', messageSendResult: 'Invalid recipient' }));
         expect(await run()).toMatchObject({ code: -1, message: translations.en.flowNobodyReached });
         expect(await campaigns()).toEqual([['One', 'completed', 2]]);
       });
@@ -1070,7 +1072,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
         authService._applyAuthenticatedSession(makeSession(1, 10, 'business'));
         await seedContacts(wsA, [['111@c.us', 'Alice']]);
-        if (kind === 'failed') vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'ERROR_UNKNOWN' } as any);
+        if (kind === 'failed') vi.mocked(whatsappService.request).mockResolvedValue({ outcome: 'failed', messageSendResult: 'Invalid recipient' } as any);
         if (kind === 'no answer') vi.mocked(whatsappService.request).mockRejectedValue(new Error('Request timeout'));
         if (kind.startsWith('offline')) {
           await seedContacts(wsA, [['222@c.us', 'Ben']]);
@@ -1084,7 +1086,7 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         }
         const nobody = { customMessage: 'Hello', contactFilters: { selectedTags: ['none'] } };
         const webhook = { actionId: 'act-1' };
-        if (kind === 'delay failed') vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'ERROR_UNKNOWN' } as any);
+        if (kind === 'delay failed') vi.mocked(whatsappService.request).mockResolvedValue({ outcome: 'failed', messageSendResult: 'Invalid recipient' } as any);
         if (kind === 'webhook gone') vi.mocked(integrationService.getAction).mockRejectedValue(new Error('Gone'));
         if (['then webhook', 'webhook fails'].includes(kind)) vi.mocked(integrationService.runAction).mockRejectedValue(new Error('Offline system'));
         const message = (id: string, data = {}) => ({ id, type: WORKFLOW_NODE_TYPES.MESSAGE, data: { customMessage: 'Hello', ...data } });
@@ -1108,6 +1110,70 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         expect(schedule).toMatchObject({ runCount: 1, lastError });
         expect('lateRunAt' in schedule).toBe(counts);
       } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['file', 'rejected'], ['file', 'ERROR_UNKNOWN'], ['text', 'ERROR_UNKNOWN'],
+      ['list', 'rejected'], ['event', 'rejected'],
+      ['text', 'Failed to find or create chat for 111@c.us'],
+      ['text', 'Chat not found in ChatStore for 111@c.us'],
+      ['text', 'The account LID is unavailable'],
+      ['text', 'native LID error'], ['file', 'media preparation error'],
+    ])('a late Flow with one %s send decides whether to skip the nearby run (%s)', async (kind, outcome) => {
+      vi.useFakeTimers({ toFake: ['Date'] });
+      const notQueued = outcome !== 'rejected' && outcome !== 'ERROR_UNKNOWN';
+      const send = vi.fn(async () => {
+        if (outcome === 'native LID error' || outcome === 'media preparation error') {
+          const packaged = packagedChat();
+          if (kind === 'text') {
+            packaged.state.lidError = new Error(outcome);
+            return packaged.send();
+          }
+          packaged.state.prepError = new Error(outcome);
+          return packaged.sendFile();
+        }
+        if (notQueued) throw Object.assign(new Error(outcome), { code: 'send_lookup_failed' });
+        if (outcome === 'rejected') return { id: 'queued', sendMsgResult: Promise.reject(new Error('Lost ack')) };
+        return { id: 'queued', sendMsgResult: { messageSendResult: outcome } };
+      });
+      vi.stubGlobal('WPP', { chat: { sendFileMessage: send, sendTextMessage: send, sendListMessage: send, sendEventMessage: send } });
+      try {
+        vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
+        authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+        await seedContacts(wsA, [['111@c.us', 'Alice']]);
+        const messages: Record<string, string> = {
+          text: 'Hello',
+          file: JSON.stringify({ messageType: 'media', mediaFiles: [{ name: 'photo.png', type: 'image/png', data: 'data:image/png;base64,AA==' }] }),
+          list: JSON.stringify({ messageType: 'list', buttonText: 'Open', description: 'D', sections: [{ rows: [{ title: 'R' }] }] }),
+          event: JSON.stringify({ messageType: 'event', name: 'N', description: 'D', startTime: '2030-01-09T10:00' }),
+        };
+        await seedAction(wsA, 'daily-send', {
+          customMessage: messages[kind],
+          schedule: { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt: new Date(2030, 0, 7, 9, 0).toISOString() },
+        });
+        const service = WAProService.getInstance();
+        vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+          if (type === 'SEND_MESSAGE') return service.sendMessage(payload.contactId, payload.message);
+          if (type === 'SEND_FILE_MESSAGE') return service.sendFileMessage(payload.contactId, payload.file, payload.caption);
+          if (type === 'SEND_LIST_MESSAGE') return service.sendListMessage(payload.contactId, payload.listConfig);
+          if (type === 'SEND_EVENT_MESSAGE') return service.sendEventMessage(payload.contactId, payload.options);
+          return { success: true };
+        });
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+        expect(send).toHaveBeenCalledTimes(1);
+        const nearby = new Date(2030, 0, 8, 9, 0);
+        vi.setSystemTime(nearby);
+        workflowSchedulerService.clearCache();
+        await workflowSchedulerService.checkAndExecuteWorkflows();
+        expect(send).toHaveBeenCalledTimes(notQueued ? 2 : 1);
+        const action = await getDatabaseForUser(wsA).actions.get('daily-send');
+        const { schedule } = JSON.parse(String(action?.action));
+        expect(schedule.runCount).toBe(notQueued ? 2 : 1);
+        expect(schedule.skippedRunAt).toBe(notQueued ? undefined : nearby.toISOString());
+      } finally {
+        vi.unstubAllGlobals();
         vi.useRealTimers();
       }
     });
@@ -1137,6 +1203,21 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       } finally {
         vi.useRealTimers();
       }
+    });
+
+    it('does not complete or repeat a to-do when the send result is unclear', async () => {
+      authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
+      const db = getDatabaseForUser(wsA);
+      await db.todos.put({
+        id: 'unclear', title: 'Reminder', contactIds: ['111@c.us'], dueDate: new Date(Date.now() - 60_000),
+        autoExecute: true, executed: false, completed: false,
+        executionConfig: { type: 'message', customMessage: 'Hello' },
+      });
+      const request = vi.mocked(whatsappService.request).mockResolvedValue({ messageSendResult: 'Message send no result' });
+      await todoSchedulerService.checkAndExecuteTodos();
+      await todoSchedulerService.checkAndExecuteTodos();
+      expect(await db.todos.get('unclear')).toMatchObject({ executed: true, completed: false, executionError: expect.any(String) });
+      expect(request.mock.calls.filter(([type]) => type === 'SEND_MESSAGE')).toHaveLength(1);
     });
 
     it('a due to-do that the plan refuses is ended also without a connection', async () => {

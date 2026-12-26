@@ -5,6 +5,7 @@ import { summarizeWaitingChats, type WaitingChat } from '../utils/waitingChats';
 import { debugLogger } from '../utils/debug';
 import { getReadableServerName } from '../../src/utils/common';
 import { compressImage } from '../utils/imageUtils';
+import { failedSend, forwardViaWpp, sendViaWpp } from '../utils/sendResult';
 import { Singleton } from '../utils/Singleton';
 import { composerText } from '../utils/composerText';
 import { serializeMessageKey } from '../utils/messageKey';
@@ -26,8 +27,6 @@ const NO_CHATS_SURE_MS = 300_000;
 // It does not say so about its labels either.
 const LABELS_SURE_MS = 30_000;
 
-/** WhatsApp Web refuses the quoted message with these, before it sends anything. */
-const UNUSABLE_QUOTE = new Set(['msg_not_found', 'invalid_quoted_msg', 'quoted_msg_can_not_reply']);
 const QUOTE_LOOKUP_MS = 10_000;
 
 const contactIds = (contact: any): string[] => [contact?.id, contact?.phoneNumber, contact?.lid].map(serializedId).filter(Boolean);
@@ -279,7 +278,12 @@ export class WAProService extends Singleton<WAProService> {
         return result;
       }
 
-      // No mapped method found - use dynamic execution (动态执行)
+      if ((namespace === 'chat' && /^(send.*Message|requestPhoneNumber)$/.test(functionName)) ||
+          (namespace === 'status' && /^send(Image|Video|Raw|Text)Status$/.test(functionName))) {
+        return sendViaWpp(functionName, Object.values(params));
+      }
+
+      // Unmapped methods use dynamic execution.
       debugLogger.log('[WAProService] No mapped method, using dynamic execution');
 
       // Access window.WPP and traverse the object tree to find the method
@@ -561,36 +565,18 @@ export class WAProService extends Singleton<WAProService> {
     });
   }
 
-  public async forwardMessages(toChatId: string, messageIds: string[], options?: any): Promise<any[]> {
-    debugLogger.log('[WAProService] Forwarding messages:', { toChatId, messageIds, options });
-    try {
-      if (!toChatId || !Array.isArray(messageIds) || messageIds.length === 0) {
-        return [];
-      }
-
-      const result = await window.WPP?.chat.forwardMessages(toChatId, messageIds, options || {});
-      debugLogger.log('[WAProService] Forward messages result:', result);
-      return result || [];
-    } catch (error) { 
-      debugLogger.error('[WAProService] Error forwarding messages:', error);
-      throw error;
-    }
+  public async forwardMessages(toChatId: string, messageIds: string[], options?: any) {
+    return forwardViaWpp(toChatId, messageIds, options || {});
   }
 
-  // Send text message
   public async sendMessage(contactId: string, message: string, options?: any): Promise<messageSendResult> {
-    debugLogger.log('Sending message to:', contactId, 'with message:', message, options);
     try {
-      // Use WPP to send message
-      if (typeof message !== 'string') {
-        return {
-          messageSendResult: 'Message send failed, not string',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
+      if (typeof message !== 'string') return failedSend('Message send failed, not string');
 
+      const withoutQuote = async (error: unknown) => {
+        const sent = await this.sendMessage(contactId, message, { ...options, quotedMsg: undefined, quotedMsgPayload: undefined });
+        return { ...sent, quotedMsgFallback: true, quotedMsgError: error instanceof Error ? error.message : String(error || '') };
+      };
       if (typeof options?.quotedMsg === 'string') {
         // Looked up first: nothing has been sent yet, so whatever goes wrong here, the text can still go alone.
         let timer: ReturnType<typeof setTimeout> | undefined;
@@ -603,70 +589,15 @@ export class WAProService extends Singleton<WAProService> {
         clearTimeout(timer);
         if (!lookup.found) {
           debugLogger.warn('[WAProService] Quoted message not found, sending without quote:', lookup.error);
-          const sent = await this.sendMessage(contactId, message, { ...options, quotedMsg: undefined, quotedMsgPayload: undefined });
-          return { ...sent, quotedMsgFallback: true, quotedMsgError: lookup.error instanceof Error ? lookup.error.message : String(lookup.error || '') };
+          return withoutQuote(lookup.error);
         }
       }
 
-      const quotedAttempted = !!(options && (options.quotedMsg || options.quotedMsgPayload));
-      let result: any;
-      try {
-        result = await window.WPP?.chat.sendTextMessage(contactId, message, options);
-      } catch (sendError: any) {
-        if (quotedAttempted && UNUSABLE_QUOTE.has(sendError?.code)) {
-          // Quoted message could not be resolved (e.g. message no longer in WhatsApp Web local cache).
-          // Degrade to a plain message so the business flow is not blocked. After any other error the message
-          // may have left already, so it is not sent a second time.
-          debugLogger.error('[WAProService] Quoted message send failed, retrying without quote:', sendError);
-          const fallbackOptions = { ...(options || {}), quotedMsg: undefined, quotedMsgPayload: undefined };
-          result = await window.WPP?.chat.sendTextMessage(contactId, message, fallbackOptions);
-          const fallbackResult = await this.buildMessageSendResult(result);
-          return {
-            ...fallbackResult,
-            quotedMsgFallback: true,
-            quotedMsgError: sendError instanceof Error ? sendError.message : String(sendError || ''),
-          };
-        }
-        debugLogger.error('Error sending message:', sendError);
-        return {
-          messageSendResult: sendError as string || 'Unknown error',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      debugLogger.log('Message sent:', result);
-      return this.buildMessageSendResult(result);
+      const quoted = options?.quotedMsg || options?.quotedMsgPayload;
+      return sendViaWpp('sendTextMessage', [contactId, message, options], quoted ? withoutQuote : undefined);
     } catch (error) {
-      debugLogger.error('Error sending message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+      return failedSend(error);
     }
-  }
-
-  private async buildMessageSendResult(result: any): Promise<messageSendResult> {
-    if (!result) {
-      return {
-        messageSendResult: 'Message send failed',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
-
-    const sendMsgResult = await result.sendMsgResult;
-    debugLogger.log('Message sent result:', sendMsgResult);
-    return {
-      ack: result.ack,
-      messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-      id: result.id,
-      t: sendMsgResult?.t || 0,
-    };
   }
 
   // Send file message
@@ -715,403 +646,61 @@ export class WAProService extends Singleton<WAProService> {
         return 'document'; // Default fallback
       };
 
-      // Use WPP to send file message
-      const result = await window.WPP?.chat.sendFileMessage(contactId, fileToSend, {
+      const options = {
         type: getFileType(fileToSend),
         caption: caption || '',
         filename: fileToSend.name,
         createChat: true
-      });
-
-      debugLogger.log('File message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'File message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending file message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
       };
+
+      return sendViaWpp('sendFileMessage', [contactId, fileToSend, options]);
+    } catch (error) {
+      return failedSend(error);
     }
   }
 
-  // Catalog message
   public async sendCatalogMessage(chatToSend: string, chatFromCatalog: string, opts: any): Promise<messageSendResult> {
-    try {
-
-      const result = await window.WPP?.chat.sendCatalogMessage?.(chatToSend, chatFromCatalog, opts);
-      debugLogger.log('Catalog message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Catalog message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending catalog message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendCatalogMessage', [chatToSend, chatFromCatalog, opts]);
   }
 
-  // Scheduled call message
   public async sendScheduledCallMessage(chatId: string, options: any): Promise<messageSendResult> {
-    try {
-
-      const result = await window.WPP?.chat.sendScheduledCallMessage?.(chatId, options);
-      debugLogger.log('Scheduled call message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Scheduled call message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending scheduled call message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendScheduledCallMessage', [chatId, options]);
   }
 
-  // Charge (order) message
   public async sendChargeMessage(chatId: string, items: any[], options?: any): Promise<messageSendResult> {
-    try {
-
-      const result = await window.WPP?.chat.sendChargeMessage?.(chatId, items, options);
-      debugLogger.log('Charge message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Charge message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending charge message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendChargeMessage', [chatId, items, options]);
   }
 
-  // Event message
   public async sendEventMessage(chatId: string, options: EventMessageOptions): Promise<messageSendResult> {
-    try {
-      if (typeof options.callType !== undefined) {
-        if (options.callType) {
-          if (!(['voice', 'video'].includes(options.callType))) {
-            delete options.callType;
-          }
-        } else {
-          delete options.callType;
-        }
-      }
-      const result = await window.WPP?.chat.sendEventMessage?.(chatId, options);
-      debugLogger.log('Event message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Event message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending event message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
+    if (options?.callType !== 'voice' && options?.callType !== 'video') {
+      options = { ...options, callType: undefined };
     }
+    return sendViaWpp('sendEventMessage', [chatId, options]);
   }
 
-  // Create poll message (groups only)
   public async sendCreatePollMessage(chatId: string, name: string, choices: string[], options?: any): Promise<messageSendResult> {
-    try {
-      const result = await window.WPP?.chat.sendCreatePollMessage?.(chatId, name, choices, options || {});
-      debugLogger.log('Poll message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Poll message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending poll message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendCreatePollMessage', [chatId, name, choices, options || {}]);
   }
 
-  // PIX key message
   public async sendPixKeyMessage(chatId: string, params: any, options?: any): Promise<messageSendResult> {
-    try {
-      const result = await window.WPP?.chat.sendPixKeyMessage?.(chatId, params, options);
-      debugLogger.log('PIX key message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'PIX key message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending PIX key message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendPixKeyMessage', [chatId, params, options]);
   }
 
-  // Location message
   public async sendLocationMessage(chatId: string, options: any): Promise<messageSendResult> {
-    try {
-
-      const result = await window.WPP?.chat.sendLocationMessage?.(chatId, options);
-      debugLogger.log('Location message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Location message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending location message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendLocationMessage', [chatId, options]);
   }
 
-  // List message
   public async sendListMessage(chatId: string, options: any): Promise<messageSendResult> {
-    try {
-      debugLogger.log('Sending list message:', chatId, options);
-      const result = await window.WPP?.chat.sendListMessage?.(chatId, options);
-      debugLogger.log('List message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'List message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending list message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendListMessage', [chatId, options]);
   }
 
-  // VCard contact message
   public async sendVCardContactMessage(chatId: string, contacts: any, options?: any): Promise<messageSendResult> {
-    try {
-      const result = await window.WPP?.chat.sendVCardContactMessage?.(chatId, contacts, options);
-      debugLogger.log('VCard message sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'VCard message send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult || 'Message send no result',
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
-    } catch (error: any) {
-      debugLogger.error('Error sending VCard message:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    return sendViaWpp('sendVCardContactMessage', [chatId, contacts, options]);
   }
 
-  // Reaction to message
   public async sendReactionToMessage(messageId: string, reaction: string | false | null): Promise<messageSendResult> {
-    try {
-      if (!this.isReady()) {
-        return {
-          messageSendResult: 'WAPro is not ready',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      const result = await window.WPP?.chat.sendReactionToMessage?.(messageId, reaction);
-      debugLogger.log('Reaction sent:', result);
-
-      if (!result) {
-        return {
-          messageSendResult: 'Reaction send failed',
-          ack: 0,
-          id: '',
-          t: 0
-        };
-      }
-
-      return {
-        messageSendResult: result.sendMsgResult || 'success',
-        ack: 1,
-        id: '',
-        t: 0
-      };
-    } catch (error: any) {
-      debugLogger.error('Error sending reaction:', error);
-      return {
-        messageSendResult: error as string || 'Unknown error',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
+    if (!this.isReady()) return failedSend('WAPro is not ready');
+    return sendViaWpp('sendReactionToMessage', [messageId, reaction]);
   }
 
   // Open chat

@@ -1,3 +1,4 @@
+import { sendMessageByMock } from '../../content/utils/utils'
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 // ---------------------------------------------------------------------------
@@ -35,19 +36,6 @@ const CHAT_CONTAINER_SELECTOR =
   '#main div[class*="copyable-area"] div[tabindex="0"]'
 
 // ---------------------------------------------------------------------------
-// sendMessageByMock - inline replication
-// ---------------------------------------------------------------------------
-const sendMessageByMock = async (
-  waPro: any,
-  payload: any,
-): Promise<boolean> => {
-  if (!payload) return false
-  if (!payload.contactId) return false
-  if (!payload.message) return false
-  await waPro.openChat(payload.contactId)
-  return await waPro.sendMessage(payload.contactId, payload.message)
-}
-
 // ===========================================================================
 // Tests
 // ===========================================================================
@@ -180,9 +168,16 @@ describe('sendMessageByMock', () => {
       contactId: 'contact@test',
       message: 'Hello',
     })
-    expect(waPro.openChat).toHaveBeenCalledWith('contact@test')
+    expect(waPro.openChat).toHaveBeenCalledExactlyOnceWith('contact@test')
     expect(waPro.sendMessage).toHaveBeenCalledWith('contact@test', 'Hello')
     expect(result).toBe(true)
+  })
+
+  it('reports a rejected openChat as a failure before sending', async () => {
+    const waPro = { openChat: vi.fn().mockRejectedValue(new Error('Opening timed out')), sendMessage: vi.fn() }
+    expect(await sendMessageByMock(waPro, { contactId: 'c', message: 'Hello' }))
+      .toMatchObject({ outcome: 'failed', messageSendResult: 'Opening timed out' })
+    expect(waPro.sendMessage).not.toHaveBeenCalled()
   })
 
   it('should propagate false when sendMessage returns false', async () => {
