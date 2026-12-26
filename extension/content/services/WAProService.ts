@@ -659,28 +659,23 @@ export class WAProService extends Singleton<WAProService> {
       }
 
       stage = 'result';
-      return await this.buildMessageSendResult(result);
+      return await this.buildMessageSendResult(result, 'text');
     } catch (error) {
       debugLogger.error('Error sending message:', error);
       return sendError('text', stage, error);
     }
   }
 
-  private async buildMessageSendResult(result: any): Promise<messageSendResult> {
-    if (!result) {
-      return {
-        messageSendResult: 'Message send failed',
-        ack: 0,
-        id: '',
-        t: 0
-      };
-    }
-
+  private async buildMessageSendResult(result: any, kind: 'text' | 'file'): Promise<messageSendResult> {
+    if (!result) return unconfirmedSend();
     const sendMsgResult = await result.sendMsgResult;
     debugLogger.log('Message sent result:', sendMsgResult);
+    const code = sendMsgResult?.messageSendResult;
+    // Text readers already treat ERROR_NETWORK as unconfirmed and use it for their wording.
+    const unclear = kind === 'text' && code === 'ERROR_NETWORK' ? code : NO_SEND_RESULT;
     return {
       ack: result.ack,
-      messageSendResult: sendMsgResult?.messageSendResult || NO_SEND_RESULT,
+      messageSendResult: code === 'OK' ? 'OK' : unclear,
       id: result.id,
       t: sendMsgResult?.t || 0,
     };
@@ -745,15 +740,7 @@ export class WAProService extends Singleton<WAProService> {
       stage = 'send';
       const result = await chat.sendFileMessage(contactId, fileToSend, options);
       stage = 'result';
-      if (!result) return unconfirmedSend();
-      const sendMsgResult = await result.sendMsgResult;
-      debugLogger.log('Message sent result:', sendMsgResult);
-      return {
-        ack: result.ack,
-        messageSendResult: sendMsgResult?.messageSendResult === 'OK' ? 'OK' : NO_SEND_RESULT,
-        id: result.id,
-        t: sendMsgResult?.t || 0,
-      }
+      return await this.buildMessageSendResult(result, 'file');
     } catch (error: any) {
       debugLogger.error('Error sending file message:', error);
       return sendError('file', stage, error);

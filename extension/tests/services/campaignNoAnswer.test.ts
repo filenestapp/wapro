@@ -89,14 +89,31 @@ it('an error of the page is an answer', async () => {
   expect(await results()).toEqual(Array(5).fill('No such number'))
 })
 
-it('a result that says nothing about the message leaves it unconfirmed', async () => {
-  // What the real function in the page makes of it.
-  const sent = [{ messageSendResult: 'ERROR_NETWORK' }, null, { messageSendResult: 'ERROR_UNKNOWN' }, { messageSendResult: 'OK' }, { messageSendResult: 'OK' }];
-  (window as any).WPP = { chat: { sendTextMessage: async () => ({ id: 'm', ack: 0, sendMsgResult: sent.shift() }) } }
-  page = (called, args) => called === 'openChat' ? true : WAProService.prototype.sendMessage.apply(
-    { buildMessageSendResult: (WAProService.prototype as any).buildMessageSendResult } as any, args as any)
-  expect(await send()).toMatchObject({ status: 'completed', successCount: 2, failedCount: 3 })
-  expect(await results()).toEqual(['SEND_UNCONFIRMED', 'SEND_UNCONFIRMED', 'ERROR_UNKNOWN', 'success', 'success'])
+it('leaves ERROR_UNKNOWN text unconfirmed and skips it on resume', async () => {
+  const sendTextMessage = vi.fn()
+    .mockResolvedValueOnce({ sendMsgResult: { messageSendResult: 'ERROR_NETWORK' } })
+    .mockResolvedValueOnce({ sendMsgResult: null })
+    .mockResolvedValueOnce({ id: 'queued', ack: 1, sendMsgResult: { messageSendResult: 'ERROR_UNKNOWN' } })
+    .mockResolvedValue({ id: 'sent', sendMsgResult: { messageSendResult: 'OK' } })
+  ;(window as any).WPP = { chat: { sendTextMessage } }
+  page = (called, [id, text]) => called === 'openChat' ? true : WAProService.getInstance().sendMessage(id, text)
+  const paused = await send()
+  expect(await results()).toEqual([...unconfirmed, 'pending', 'pending'])
+  const sender = Object.assign(createSendCampaignMessage(paused, 10), { makeDelay: async () => {} })
+  expect(await sender.resume()).toMatchObject({ status: 'completed', successCount: 2 })
+  expect(await results()).toEqual([...unconfirmed, 'success', 'success'])
+  expect(sendTextMessage.mock.calls.map(([id]) => id)).toEqual(contacts)
+})
+
+it('requires OK for text success and preserves the network error shown to the user', async () => {
+  const service = WAProService.getInstance()
+  const sendTextMessage = vi.fn()
+  ;(window as any).WPP = { chat: { sendTextMessage } }
+  for (const code of ['ERROR_UNKNOWN', 'ERROR_EXPIRED', 'ERROR_CANCELLED', 'ERROR_UPLOAD', 'other', 'ERROR_NETWORK', 'OK']) {
+    sendTextMessage.mockResolvedValueOnce({ id: 'm', ack: 1, sendMsgResult: { messageSendResult: code, t: 42 } })
+    const expected = ['OK', 'ERROR_NETWORK'].includes(code) ? code : 'Message send no result'
+    expect(await service.sendMessage(contacts[0], 'Hello')).toEqual({ id: 'm', ack: 1, messageSendResult: expected, t: 42 })
+  }
 })
 
 function sendFiles(sendFileMessage: ReturnType<typeof vi.fn>) {

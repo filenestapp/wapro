@@ -1113,33 +1113,35 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       }
     });
 
-    it.each(['rejected', 'ERROR_UNKNOWN'])('a late Flow with one ambiguous file send skips the nearby regular run (%s)', async outcome => {
+    it.each([['file', 'rejected'], ['file', 'ERROR_UNKNOWN'], ['text', 'ERROR_UNKNOWN']])('a late Flow with one ambiguous %s send skips the nearby regular run (%s)', async (kind, outcome) => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      const sendFileMessage = outcome === 'rejected'
+      const send = outcome === 'rejected'
         ? vi.fn().mockRejectedValue(new Error('Lost connection'))
         : vi.fn().mockResolvedValue({ id: 'queued', sendMsgResult: { messageSendResult: outcome } });
-      vi.stubGlobal('WPP', { chat: { sendFileMessage } });
+      vi.stubGlobal('WPP', { chat: { sendFileMessage: send, sendTextMessage: send } });
       try {
         vi.setSystemTime(new Date(2030, 0, 8, 8, 0));
         authService._applyAuthenticatedSession(makeSession(1, 10, 'pro'));
         await seedContacts(wsA, [['111@c.us', 'Alice']]);
         const mediaFiles = [{ name: 'photo.png', type: 'image/png', data: 'data:image/png;base64,AA==' }];
-        await seedAction(wsA, 'daily-file', {
-          customMessage: JSON.stringify({ messageType: 'media', mediaFiles }),
+        await seedAction(wsA, 'daily-send', {
+          customMessage: kind === 'text' ? 'Hello' : JSON.stringify({ messageType: 'media', mediaFiles }),
           schedule: { enabled: true, intervalDays: 1, startTime: '09:00', nextRunAt: new Date(2030, 0, 7, 9, 0).toISOString() },
         });
-        vi.mocked(whatsappService.request).mockImplementation(async (type, payload) =>
-          type === 'SEND_FILE_MESSAGE'
-            ? WAProService.getInstance().sendFileMessage(payload.contactId, payload.file, payload.caption)
-            : { success: true });
+        const service = WAProService.getInstance();
+        vi.mocked(whatsappService.request).mockImplementation(async (type, payload) => {
+          if (type === 'SEND_MESSAGE') return service.sendMessage(payload.contactId, payload.message);
+          if (type === 'SEND_FILE_MESSAGE') return service.sendFileMessage(payload.contactId, payload.file, payload.caption);
+          return { success: true };
+        });
         await workflowSchedulerService.checkAndExecuteWorkflows();
-        expect(sendFileMessage).toHaveBeenCalledTimes(1);
+        expect(send).toHaveBeenCalledTimes(1);
         const nearby = new Date(2030, 0, 8, 9, 0);
         vi.setSystemTime(nearby);
         workflowSchedulerService.clearCache();
         await workflowSchedulerService.checkAndExecuteWorkflows();
-        expect(sendFileMessage).toHaveBeenCalledTimes(1);
-        const action = await getDatabaseForUser(wsA).actions.get('daily-file');
+        expect(send).toHaveBeenCalledTimes(1);
+        const action = await getDatabaseForUser(wsA).actions.get('daily-send');
         expect(JSON.parse(String(action?.action)).schedule).toMatchObject({ runCount: 1, skippedRunAt: nearby.toISOString() });
       } finally {
         vi.unstubAllGlobals();
