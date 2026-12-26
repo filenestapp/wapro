@@ -345,6 +345,8 @@
     "description": "WA Pro 帮助个体卖家和小团队在 WhatsApp 上销售和服务客户。",
     "product": "产品",
     "company": "公司",
+    "address": "地址",
+    "supportEmail": "客服邮箱",
     "legal": "法律",
     "privacy": "隐私政策",
     "terms": "服务条款",

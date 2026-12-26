@@ -345,6 +345,8 @@
     "description": "WA Pro helps solo sellers and small teams sell and support customers on WhatsApp.",
     "product": "Product",
     "company": "Company",
+    "address": "Address",
+    "supportEmail": "Support email",
     "legal": "Legal",
     "privacy": "Privacy Policy",
     "terms": "Terms of Service",

@@ -256,6 +256,8 @@
     "description": "O WA Pro ajuda vendedores autônomos e equipes pequenas a vender e atender clientes no WhatsApp.",
     "product": "Produto",
     "company": "Empresa",
+    "address": "Endereço",
+    "supportEmail": "E-mail de suporte",
     "legal": "Legal",
     "privacy": "Política de Privacidade",
     "terms": "Termos de Serviço",

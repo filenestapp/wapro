@@ -1,6 +1,7 @@
 import {getTranslations} from 'next-intl/server';
 import type {Metadata} from 'next';
 import {createPageMetadata} from '@/lib/seo';
+import CompanyDetails from './CompanyDetails';
 
 export type LegalDoc = 'privacy' | 'terms';
 
@@ -99,6 +100,7 @@ export default async function LegalPage({locale, doc}: {locale: string; doc: Leg
               ) : (
                 <p className="mt-4 text-ink-soft">{section.content}</p>
               )}
+              {section.id === 'contact' && <CompanyDetails className="mt-4 space-y-2" />}
             </section>
           ))}
 
