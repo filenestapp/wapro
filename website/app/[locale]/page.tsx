@@ -2,7 +2,7 @@ import Link from 'next/link';
 import {useTranslations} from 'next-intl';
 import {setRequestLocale} from 'next-intl/server';
 import {Monitor} from 'lucide-react';
-import HeroScene from '@/components/home/HeroScene';
+import HeroVideo from '@/components/home/HeroVideo';
 import FeatureGrid from '@/components/home/FeatureGrid';
 import Play from '@/components/Play';
 import PlanSummary from '@/components/home/PlanSummary';
@@ -58,7 +58,7 @@ function HomeContent({locale}: {locale: string}) {
         <div className="relative mt-14 lg:mt-16">
           <div className="absolute inset-x-0 bottom-0 top-[45%] bg-paper" aria-hidden="true" />
           <div className="relative mx-auto max-w-6xl px-4 sm:px-8">
-            <HeroScene />
+            <HeroVideo locale={locale} />
           </div>
         </div>
       </section>
@@ -71,7 +71,7 @@ function HomeContent({locale}: {locale: string}) {
             <p className="max-w-xl text-lead text-ink-soft lg:pb-1">{t('features.intro')}</p>
           </div>
           <div className="mt-12">
-            <FeatureGrid />
+            <FeatureGrid locale={locale} />
           </div>
         </div>
       </section>

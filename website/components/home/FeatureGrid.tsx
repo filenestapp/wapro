@@ -1,8 +1,9 @@
 import {useTranslations} from 'next-intl';
-import {BarChart3, BookOpenText, CalendarClock, Clock, UsersRound, Workflow} from 'lucide-react';
+import {BarChart3, BookOpenText, CalendarClock, UsersRound, Workflow} from 'lucide-react';
 import type {ReactNode} from 'react';
 import PlanBadge from '@/components/PlanBadge';
 import Play from '@/components/Play';
+import Shot from '@/components/Shot';
 import ReplyDemo from '@/components/home/ReplyDemo';
 import {step} from '@/lib/play-step';
 
@@ -20,7 +21,6 @@ function Tile({title, body, visual}: {title: string; body: string; visual: React
 
 const bulkNames = ['Ana', 'Budi', 'Chen'];
 const tones = ['bg-sun text-ink', 'bg-[#DCEBFF] text-[#1D4E9E]', 'bg-grape-100 text-grape-800'];
-const waitingNames = ['Maya Reyes', 'Ravi Kumar', 'Ana Souza'];
 
 const more = [
   {key: 'contacts', icon: UsersRound, plan: 'free'},
@@ -30,9 +30,8 @@ const more = [
 ] as const;
 
 /** The three main jobs with a picture each, then the rest as short notes. */
-export default function FeatureGrid() {
+export default function FeatureGrid({locale}: {locale: string}) {
   const t = useTranslations('home.features');
-  const waiting = t('followUp.waiting').split('|');
 
   return (
     <>
@@ -45,21 +44,7 @@ export default function FeatureGrid() {
         <Tile
           title={t('followUp.title')}
           body={t('followUp.body')}
-          visual={
-            <div className="rounded-2xl bg-white p-2 shadow-tile ring-1 ring-line" aria-hidden="true">
-              <p className="px-2.5 pb-1 pt-1.5 text-xs font-semibold text-ink-mute">{t('followUp.listTitle')}</p>
-              {waitingNames.map((name, index) => (
-                <div key={name} className="play-land flex items-center gap-2.5 rounded-xl px-2.5 py-2" style={step(index)}>
-                  <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-semibold ${tones[index]}`}>{name[0]}</span>
-                  <span className="min-w-0 flex-1 truncate text-[0.9375rem] font-semibold">{name}</span>
-                  <span className="flex shrink-0 items-center gap-1 text-xs text-ink-mute">
-                    <Clock className="h-3.5 w-3.5" />
-                    {waiting[index]}
-                  </span>
-                </div>
-              ))}
-            </div>
-          }
+          visual={<Shot name="today" locale={locale} alt={t('followUp.shot')} />}
         />
         <Tile
           title={t('bulk.title')}

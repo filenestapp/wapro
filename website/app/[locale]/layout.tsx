@@ -14,7 +14,7 @@ import {
   CHROME_WEB_STORE_URL,
   localizedPageAlternates,
   localizedPageUrl,
-  SITE_OG_IMAGE,
+  shareImage,
   SITE_ORIGIN,
 } from '@/lib/seo';
 
@@ -73,18 +73,13 @@ export async function generateMetadata({
       locale: locale,
       siteName: 'Wapro.ai',
       url: localizedPageUrl(locale),
-      images: [{
-        url: SITE_OG_IMAGE,
-        width: 1600,
-        height: 900,
-        alt: 'WA Pro productivity tools shown inside WhatsApp Web',
-      }],
+      images: [shareImage(locale)],
     },
     twitter: {
       card: 'summary_large_image',
       title: t('title'),
       description: t('description'),
-      images: [SITE_OG_IMAGE],
+      images: [shareImage(locale).url],
     },
     // The homepage is translated into every locale, so every locale is indexed.
     robots: {
