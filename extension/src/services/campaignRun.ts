@@ -117,7 +117,7 @@ export class CampaignRun {
   private release?: () => void;
   private unpublished = false;
   private claimed = false;
-  /** How many messages in a row WhatsApp got without answering. */
+  /** Consecutive requests without an answer, including attempts to open the chat. */
   private unanswered = 0;
 
   constructor(private readonly campaignId: string, private readonly session?: DispatchSession) {}
@@ -210,8 +210,8 @@ export class CampaignRun {
     }
 
     const { result, answer } = outcome;
-    // A message that was not handed over says nothing about WhatsApp.
-    if (taken) this.unanswered = result === 'unknown' ? this.unanswered + 1 : 0;
+    // An opening timeout is a definite failure for this recipient but still counts toward the pause.
+    if (taken) this.unanswered = result === 'unknown' || answer?.openChatUnanswered ? this.unanswered + 1 : 0;
     const campaign = await this.record(slot, result === 'unknown' ? {} : {
       status: result === 'success' ? 'success' : 'failed',
       error: result === 'success' ? undefined : answer?.messageSendResult || 'Message send result was not OK',

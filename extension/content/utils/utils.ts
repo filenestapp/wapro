@@ -1,5 +1,6 @@
 import { debugLogger } from './debug';
 import { failedSend } from './sendResult';
+import { NO_ANSWER } from '../../src/utils/noAnswer';
 import { PostMessage } from "../../src/types/whatsapp";
 
 // Re-export image utilities for convenience
@@ -75,7 +76,9 @@ export async function sendMessageByMock(waPro: any, payload: any) {
         await waPro.openChat(payload.contactId);
     } catch (error) {
         // Only opening the chat was requested. A late response cannot start a send.
-        return failedSend(error);
+        const failure = failedSend(error);
+        if ((error as { code?: string } | null)?.code === NO_ANSWER) failure.openChatUnanswered = true;
+        return failure;
     }
 
     return await waPro.sendMessage(payload.contactId, payload.message);

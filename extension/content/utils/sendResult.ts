@@ -13,7 +13,7 @@ const EXTRA_ERRORS: Record<string, string[]> = {
   sendPixKeyMessage: ['parameter_not_fount'],
   sendTextMessage: BUTTON_ERRORS,
   sendLocationMessage: [...BUTTON_ERRORS, 'not_alowed_more_then_three_buttons'],
-  sendFileMessage: ['file_too_large'],
+  sendFileMessage: ['file_too_large', 'file_prep_failed'],
   sendProductMessage: ['product_not_found', 'product_image_not_found', 'product_business_owner_not_found'],
   sendBookingMessage: ['booking_destination_required', 'invalid_booking_date'],
   sendCarouselMessage: [...BUTTON_ERRORS, 'carousel_cards_not_an_array', 'carousel_cards_out_of_range',

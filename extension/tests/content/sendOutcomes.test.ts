@@ -72,3 +72,11 @@ it('passes only cloneable forwarding results across the page bridge for a single
   expect(await forward()).toEqual(['m']);
   expect(await forward()).toEqual([]);
 });
+
+it('does not classify a later order decline error as a failed message send', async () => {
+  const error = Object.assign(new Error('No chat'), { code: 'send_lookup_failed' });
+  const decline = vi.fn().mockRejectedValue(error);
+  vi.stubGlobal('WPP', { order: { decline } });
+  await expect(service.callWPPMethod('order', 'decline', { options: {} })).rejects.toBe(error);
+  expect(decline).toHaveBeenCalledOnce();
+});

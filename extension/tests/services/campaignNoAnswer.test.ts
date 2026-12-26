@@ -286,6 +286,46 @@ it('counts an openChat timeout as failed and never sends when the chat opens lat
   expect((await results())[0]).toContain('timed out')
 })
 
+it('pauses after three unanswered chat openings without sending and resumes only pending contacts', async () => {
+  page = () => undefined
+  const paused = await send()
+  expect(paused).toMatchObject({ status: 'paused', failureReason: 'WHATSAPP_NOT_ANSWERING', failedCount: 3, successCount: 0 })
+  const failures = Array(3).fill(expect.stringContaining("method 'openChat' timed out"))
+  expect(await results()).toEqual([...failures, 'pending', 'pending'])
+  expect(asked).toEqual(['openChat', 'openChat', 'openChat'])
+
+  const sent: string[] = []
+  page = (method, [id]) => {
+    if (method === 'openChat') return true
+    sent.push(id)
+    return { messageSendResult: 'OK' }
+  }
+  const sender = Object.assign(createSendCampaignMessage(paused, 10), { makeDelay: async () => {} })
+  expect(await sender.resume()).toMatchObject({ status: 'completed', successCount: 2, failedCount: 3 })
+  expect(sent).toEqual(contacts.slice(3))
+  expect(await results()).toEqual([...failures, 'success', 'success'])
+})
+
+it('counts unanswered chat openings and unconfirmed sends in the same streak', async () => {
+  page = (method, [id]) => {
+    if (method === 'openChat') return id === contacts[1] ? undefined : true
+    return { outcome: 'unconfirmed', messageSendResult: 'Message send no result' }
+  }
+  expect(await send()).toMatchObject({ status: 'paused', failureReason: 'WHATSAPP_NOT_ANSWERING' })
+  expect(asked).toEqual(['openChat', 'sendMessage', 'openChat', 'openChat', 'sendMessage'])
+  expect(await results()).toEqual(['SEND_UNCONFIRMED', expect.stringContaining('timed out'), 'SEND_UNCONFIRMED', 'pending', 'pending'])
+})
+
+it('an answered opening error resets the streak even if its text mentions a timeout', async () => {
+  page = (method, [id]) => {
+    if (method === 'openChat' && id === contacts[2]) throw new Error('Request timed out')
+    return undefined
+  }
+  expect(await send()).toMatchObject({ status: 'completed', failedCount: 5 })
+  expect((await results())[2]).toBe('Request timed out')
+  expect(asked).toEqual(Array(5).fill('openChat'))
+})
+
 it('keeps a lookup failure in campaign history as its original text', async () => {
   const reason = 'The account LID is unavailable'
   ;(window as any).WPP = { chat: { sendTextMessage: vi.fn().mockRejectedValue(Object.assign(new Error(reason), { code: 'send_lookup_failed' })) } }

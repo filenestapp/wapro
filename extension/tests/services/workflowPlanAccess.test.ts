@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WAProService } from '../../content/services/WAProService';
+import { packagedChat } from '../../scripts/wa-js-send-fixture.mjs';
 import { workflowService } from '../../src/services/workflowService';
 import { APIError, apiClient } from '../../src/services/apiClient';
 import { isDispatching } from '../../src/services/bulkDispatchSession';
@@ -1119,11 +1120,21 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
       ['text', 'Failed to find or create chat for 111@c.us'],
       ['text', 'Chat not found in ChatStore for 111@c.us'],
       ['text', 'The account LID is unavailable'],
+      ['text', 'native LID error'], ['file', 'media preparation error'],
     ])('a late Flow with one %s send decides whether to skip the nearby run (%s)', async (kind, outcome) => {
       vi.useFakeTimers({ toFake: ['Date'] });
-      const lookup = outcome !== 'rejected' && outcome !== 'ERROR_UNKNOWN';
+      const notQueued = outcome !== 'rejected' && outcome !== 'ERROR_UNKNOWN';
       const send = vi.fn(async () => {
-        if (lookup) throw Object.assign(new Error(outcome), { code: 'send_lookup_failed' });
+        if (outcome === 'native LID error' || outcome === 'media preparation error') {
+          const packaged = packagedChat();
+          if (kind === 'text') {
+            packaged.state.lidError = new Error(outcome);
+            return packaged.send();
+          }
+          packaged.state.prepError = new Error(outcome);
+          return packaged.sendFile();
+        }
+        if (notQueued) throw Object.assign(new Error(outcome), { code: 'send_lookup_failed' });
         if (outcome === 'rejected') return { id: 'queued', sendMsgResult: Promise.reject(new Error('Lost ack')) };
         return { id: 'queued', sendMsgResult: { messageSendResult: outcome } };
       });
@@ -1156,11 +1167,11 @@ describe('Flow plan access, prompts, scheduler and to-do integration (#226)', ()
         vi.setSystemTime(nearby);
         workflowSchedulerService.clearCache();
         await workflowSchedulerService.checkAndExecuteWorkflows();
-        expect(send).toHaveBeenCalledTimes(lookup ? 2 : 1);
+        expect(send).toHaveBeenCalledTimes(notQueued ? 2 : 1);
         const action = await getDatabaseForUser(wsA).actions.get('daily-send');
         const { schedule } = JSON.parse(String(action?.action));
-        expect(schedule.runCount).toBe(lookup ? 2 : 1);
-        expect(schedule.skippedRunAt).toBe(lookup ? undefined : nearby.toISOString());
+        expect(schedule.runCount).toBe(notQueued ? 2 : 1);
+        expect(schedule.skippedRunAt).toBe(notQueued ? undefined : nearby.toISOString());
       } finally {
         vi.unstubAllGlobals();
         vi.useRealTimers();
