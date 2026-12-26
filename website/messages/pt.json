@@ -261,6 +261,8 @@
     "legal": "Legal",
     "privacy": "Política de Privacidade",
     "terms": "Termos de Serviço",
+    "refunds": "Regras de reembolso",
+    "support": "Compromisso de suporte",
     "extensionStore": "WA Pro na Chrome Web Store",
     "copyright": "© {year} Wapro.ai",
     "disclaimer": "O WA Pro é um produto independente e não tem afiliação com o WhatsApp ou a Meta."
@@ -562,7 +564,7 @@
       "metaDescription": "Termos que regem o uso do WA Pro, do site Wapro.ai e dos serviços relacionados de fluxos de trabalho no WhatsApp.",
       "title": "Termos de Serviço",
       "summary": "Resumindo: use o WA Pro com responsabilidade, respeite o consentimento dos clientes e mantenha seu espaço de trabalho seguro.",
-      "updated": "Última atualização: 24 de abril de 2026",
+      "updated": "Última atualização: 26 de dezembro de 2026",
       "footnote": "Estes termos são um resumo público para o site e a experiência do produto. Dependendo do seu plano e do canal de compra, podem se aplicar termos contratuais adicionais, termos da loja de aplicativos, termos de tratamento de dados ou acordos empresariais.",
       "highlights": [
         {
@@ -597,7 +599,7 @@
         {
           "id": "plans-and-billing",
           "title": "Planos e cobrança",
-          "content": "Planos pagos, renovações, testes, cancelamentos e reembolsos podem ser tratados pelo fluxo de cobrança ou da loja de aplicativos aplicável. Os limites de recursos podem variar conforme o plano e mudar à medida que o produto evolui."
+          "content": "Renovações, cancelamentos e reembolsos seguem as <refunds>regras de reembolso</refunds>. Os limites de recursos podem variar conforme o plano e mudar à medida que o produto evolui."
         },
         {
           "id": "data-and-privacy",
@@ -618,6 +620,134 @@
           "id": "contact",
           "title": "Contato",
           "content": "Para dúvidas sobre estes termos, fale com o suporte pelos canais oficiais da Wapro.ai ou envie um e-mail para privacy@wapro.ai em caso de solicitações jurídicas ou relacionadas a dados."
+        }
+      ]
+    },
+    "refunds": {
+      "metaTitle": "Regras de reembolso - Wapro.ai",
+      "metaDescription": "Veja como cancelar a renovação, quando você tem direito a um reembolso e como solicitá-lo.",
+      "title": "Regras de reembolso",
+      "summary": "Veja como cancelar a renovação, quando você tem direito a um reembolso e como solicitá-lo.",
+      "updated": "Última atualização: 26 de dezembro de 2026",
+      "highlights": [
+        {
+          "title": "Renovações",
+          "text": "Você pode cancelar a renovação a qualquer momento na página de cobrança."
+        },
+        {
+          "title": "Testes",
+          "text": "Novos espaços de trabalho incluem um teste grátis de 14 dias do Pro."
+        },
+        {
+          "title": "Pedidos de reembolso",
+          "text": "Respondemos em até 5 dias úteis."
+        }
+      ],
+      "sections": [
+        {
+          "id": "cancel-renewal",
+          "title": "Cancelar a renovação",
+          "content": "Você pode cancelar a renovação a qualquer momento na página de cobrança. Depois de cancelar, você pode usar o plano até o fim do período pago. Em seguida, passa para o plano Grátis. Cancelar a renovação não gera um reembolso automático."
+        },
+        {
+          "id": "trials",
+          "title": "Testes",
+          "content": "Novos espaços de trabalho incluem um teste de 14 dias do Pro sem cobrança durante o teste. Se você iniciar o teste na página de pagamento e informar uma forma de pagamento, a cobrança será automática ao fim do teste. Se não quiser continuar, cancele antes que o teste termine. O Business não tem período de teste e é ativado assim que você paga."
+        },
+        {
+          "id": "eligible-refunds",
+          "title": "Quando você tem direito a um reembolso",
+          "content": [
+            "Você pode pedir o reembolso integral em até 14 dias após a primeira compra de um plano pago no espaço de trabalho. Isso vale uma vez por espaço de trabalho.",
+            "Em até 14 dias após uma renovação anual automática, você pode pedir o reembolso dessa renovação.",
+            "Após a verificação, reembolsamos integralmente as cobranças duplicadas ou incorretas, sem limite de vezes.",
+            "Se, por nossa causa, os recursos pagos ficarem indisponíveis por pelo menos 72 horas seguidas, você pode pedir o reembolso pelos dias de indisponibilidade."
+          ]
+        },
+        {
+          "id": "non-refundable",
+          "title": "Quando você não tem direito a um reembolso",
+          "content": [
+            "Renovações mensais e o tempo que resta no período atual após o cancelamento.",
+            "Se você reduzir o número de contas do WhatsApp, pagará menos a partir do próximo período de cobrança. Não reembolsamos o valor pago pelo período atual.",
+            "Se quiser mudar do Business para o Pro durante um período pago, você precisa esperar o fim desse período. Não reembolsamos a diferença.",
+            "Restrições ou banimentos de contas pelo WhatsApp ou os efeitos de mudanças feitas por terceiros, como o WhatsApp ou os fornecedores de navegadores.",
+            "Contas desativadas por violação dos Termos de Serviço."
+          ],
+          "closing": "Se você atender às condições de “Quando você tem direito a um reembolso”, essas condições prevalecem."
+        },
+        {
+          "id": "contact",
+          "title": "Como pedir um reembolso",
+          "content": "Escreva para o e-mail de suporte usando o endereço com que você se cadastrou. Informe o nome do espaço de trabalho, a data da cobrança e o motivo do pedido. Não envie o número completo do cartão, senhas ou códigos de verificação. Respondemos em até 5 dias úteis.",
+          "closing": "Após a aprovação, o valor é devolvido pela forma de pagamento original. Seu banco determina quando você recebe o valor. Após o reembolso integral, o plano pago termina e o espaço de trabalho passa para o plano Grátis."
+        },
+        {
+          "id": "legal-rights",
+          "title": "Seus direitos legais",
+          "content": "Se a legislação local conceder a você mais direitos de reembolso ou de arrependimento, prevalece a lei."
+        }
+      ]
+    },
+    "support": {
+      "metaTitle": "Compromisso de suporte - Wapro.ai",
+      "metaDescription": "Veja como entrar em contato, quando esperar uma resposta e em que podemos ajudar.",
+      "title": "Compromisso de suporte",
+      "summary": "Veja como entrar em contato, quando esperar uma resposta e em que podemos ajudar.",
+      "updated": "Última atualização: 26 de dezembro de 2026",
+      "highlights": [
+        {
+          "title": "Idiomas",
+          "text": "Você pode escrever para o e-mail de suporte em chinês ou inglês."
+        },
+        {
+          "title": "Prioridade",
+          "text": "Em todos os planos, priorizamos falhas de login, erros de cobrança e problemas de segurança dos dados."
+        },
+        {
+          "title": "Segurança da conta",
+          "text": "Nossa equipe de suporte nunca pedirá sua senha ou códigos de verificação."
+        }
+      ],
+      "sections": [
+        {
+          "id": "contact",
+          "title": "Como entrar em contato",
+          "content": "Você pode escrever para o e-mail de suporte em chinês ou inglês. Nosso horário de atendimento é de segunda a sexta-feira, das 10:00 às 18:00 (horário de Pequim), exceto feriados oficiais."
+        },
+        {
+          "id": "response-times",
+          "title": "Em quanto tempo respondemos",
+          "intro": "Primeira resposta por plano",
+          "content": [
+            "No Business, respondemos em até 1 dia útil.",
+            "No Pro, respondemos em até 2 dias úteis.",
+            "No Grátis, fazemos o possível para responder, sem garantia de prazo."
+          ],
+          "closing": "Em todos os planos, priorizamos falhas de login, erros de cobrança e problemas de segurança dos dados. Esses prazos se referem apenas à primeira resposta e não ao tempo para resolver o problema."
+        },
+        {
+          "id": "what-we-cover",
+          "title": "Em que podemos ajudar",
+          "content": [
+            "Instalação, login, cobrança e contas do WhatsApp.",
+            "Uso dos recursos do WA Pro e problemas com esses recursos.",
+            "Solicitações para consultar, corrigir, exportar ou excluir seus dados pessoais."
+          ]
+        },
+        {
+          "id": "what-we-cannot-do",
+          "title": "O que não podemos fazer",
+          "content": [
+            "Restaurar contas restritas ou banidas pelo WhatsApp ou garantir que sua conta não sofra restrições.",
+            "Corrigir seus próprios webhooks, seu CRM ou outros sistemas de terceiros.",
+            "Garantir um serviço sem interrupções ou a entrega de todas as mensagens."
+          ]
+        },
+        {
+          "id": "account-safety",
+          "title": "Proteja sua conta",
+          "content": "Nossa equipe de suporte nunca pedirá sua senha ou códigos de verificação. Se alguém pedir esses dados em nome do WA Pro, não os forneça e nos avise."
         }
       ]
     }

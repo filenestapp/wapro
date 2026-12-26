@@ -25,6 +25,8 @@ export default function Footer() {
       links: [
         {name: t('privacy'), href: localePath(locale, 'privacy')},
         {name: t('terms'), href: localePath(locale, 'terms')},
+        {name: t('refunds'), href: localePath(locale, 'refunds')},
+        {name: t('support'), href: localePath(locale, 'support')},
       ],
     },
   ];
