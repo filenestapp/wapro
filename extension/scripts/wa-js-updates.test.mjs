@@ -13,9 +13,11 @@ const next = 'c'.repeat(40);
 
 // This executable handles every API call. Git knows only a local bare remote.
 const gh = `#!/usr/bin/env python3
-import json, os, sys
+import json, os, subprocess, sys
 from pathlib import Path
 args = sys.argv[1:]
+if os.getenv('STOP') == 'after' and Path('remote.git/pushed').exists():
+    sys.exit('Interrupted after push')
 with open('calls', 'a') as log:
     print(*args, file=log)
 def read(path, default):
@@ -27,31 +29,47 @@ if args[:2] == ['issue','list']:
 elif args[:2] == ['workflow','run']:
     assert args[2:] == ['ci.yml','--ref','${branch}']
     if os.getenv('INTERRUPT'): sys.exit('Interrupted before CI dispatch')
+    head = subprocess.check_output(['git', '--git-dir=remote.git', 'rev-parse', 'refs/heads/${branch}'], text=True).strip()
+    Path('ci-head').write_text(head)
     with open('dispatch', 'a') as log: print('ci', file=log)
 elif args[0] == 'api':
     url = args[1]
     if url.endswith('/commits/main'): print(os.environ['SHA'])
-    elif '/compare/' in url:
+    elif '/compare/' in url and url.endswith('...main'):
         if os.getenv('RACE'):
-            import subprocess
             subprocess.check_call(['git', '--git-dir=remote.git', 'update-ref', 'refs/heads/${branch}', os.environ['RACE']])
         print(os.getenv('STATUS', 'ahead'))
+    elif '/compare/' in url:
+        base, target = url.split('/')[-1].split('...')
+        print('ahead' if base < target else 'behind' if base > target else 'identical')
+    elif '/actions/workflows/ci.yml/runs?' in url:
+        assert 'event=workflow_dispatch' in url and 'branch=${branch}' in url
+        print(json.dumps(dict(total_count=int(Path('ci-head').exists() and 'head_sha='+Path('ci-head').read_text() in url))))
     elif '/runs/1/artifacts?name=wa-js-1' in url:
         print('{"artifacts":[{"name":"wa-js-1","id":42,"size_in_bytes":1000}]}')
     elif url.endswith('/artifacts/42/zip'): sys.stdout.buffer.write(Path('files.zip').read_bytes())
     elif '/issues' in url:
+        if not fields: print(json.dumps(read('issues', [])[0])); sys.exit()
+        if os.getenv('STOP') == 'save' and Path('remote.git/pushed').exists():
+            sys.exit('Issue save failed after push')
         if url.endswith('/issues'): item = dict(number=7, title=fields['title'], state='OPEN')
         else:
             assert url.endswith('/issues/7')
             item = read('issues', [])[0]
-        item['body'] = fields['body']
+        item.update(body=fields['body'], state='OPEN')
         Path('issues').write_text(json.dumps([item]))
         print(json.dumps(item))
-    elif '/pulls?' in url: print(json.dumps(read('prs', [])))
+    elif '/pulls?' in url:
+        print(json.dumps([p for p in read('prs', []) if 'state=all' in url or 'state='+p['state'] in url]))
     elif url.endswith('/pulls') or url.endswith('/pulls/9'):
         if os.getenv('REFUSE'): sys.exit('GitHub Actions is not permitted to create or approve pull requests (HTTP 403)')
-        if Path('prs').exists(): assert url.endswith('/pulls/9') and 'PATCH' in args
-        Path('prs').write_text(json.dumps([dict(number=9, **fields)]))
+        if url.endswith('/9'):
+            assert 'PATCH' in args
+            item = read('prs', [])[0]
+            item.update(fields)
+        else:
+            item = dict(number=9, state='open', html_url='https://github.com/test/repo/pull/9', **fields)
+        Path('prs').write_text(json.dumps([item]))
         print('https://github.com/test/repo/pull/9')
     else: sys.exit('Unexpected API call')
 else: sys.exit('Unexpected gh command')
@@ -119,13 +137,37 @@ function setup(t) {
   };
   const publish = (kind = 'new') => {
     pack(kind);
-    run('python3', '-I', script, 'publish');
     // Each writer starts from a clean checkout of main.
     git('read-tree', 'HEAD');
+    run('python3', '-I', script, 'publish');
   };
   const head = () => git('ls-remote', 'origin', 'refs/heads/' + branch).split(/\s/)[0];
   return { git, env, read, write, check, publish, head, issue: () => JSON.parse(read('issues'))[0].body };
 }
+
+test('the daily jobs only run on main, one run at a time, with explicit permissions and no caches', () => {
+  const yaml = readFileSync(new URL('../../.github/workflows/wa-js-updates.yml', import.meta.url), 'utf8');
+  assert.match(yaml, /^concurrency: wa-js-updates$/m);
+  assert.doesNotMatch(yaml, /cancel-in-progress\s*:/);
+  const [, build, publish] = yaml.split(/^  (?:build|publish):\n/m);
+  for (const job of [build, publish]) {
+    assert.match(job, /^    if: (?:>-\n      \$\{\{ !cancelled\(\) && )?github\.ref == 'refs\/heads\/main'(?: &&|$)/m);
+    assert.match(job, /^    cache-mode: none$/m);
+  }
+  const permissions = job => job.match(/^    permissions:\n((?:      .+\n)+)/m)[1].trim().split(/\n +/);
+  assert.deepEqual(permissions(build), ['contents: read']);
+  assert.deepEqual(permissions(publish), ['contents: write', 'issues: write', 'pull-requests: write', 'actions: write']);
+  assert.match(build, /persist-credentials: false/);
+  assert.match(build, /package-manager-cache: false/);
+  assert.doesNotMatch(yaml, /actions\/cache@|\bsecrets\./);
+  assert.doesNotMatch(publish, /npm (ci|install)|setup-node/);
+  assert.deepEqual([...yaml.matchAll(/uses: (\S+)/g)].map(m => m[1]), [
+    'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+    'actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38',
+    'actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02',
+    'actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803',
+  ]);
+});
 
 test('skip the recorded SHA and a rebuild changing only the record', t => {
   const f = setup(t);
@@ -238,4 +280,116 @@ test('conflict, build and test failures refresh the same bot Issue with only a s
   }
   assert.equal(f.head(), '');
   assert.equal(f.read('calls').match(/issues\/7 -X PATCH/g).length, 2);
+});
+
+for (const point of ['before', 'after', 'save']) {
+  test(point === 'save' ? 'recover a failed Issue save without repeating CI' : 'recover from an interruption ' + point + ' the push', t => {
+    const f = setup(t);
+    f.publish();
+    const old = f.head();
+    f.env.SHA = next;
+    f.env.STOP = point;
+    f.write('remote.git/hooks/pre-receive', '#!/bin/sh\nread old new ref\necho "$new" > intended\n[ "$STOP" != before ]\n');
+    f.write('remote.git/hooks/post-receive', '#!/bin/sh\ntouch pushed\n');
+    assert.throws(() => f.publish(), /pre-receive hook declined|Interrupted after push|Issue save failed after push/);
+    const intended = f.read('remote.git/intended').trim();
+    assert.ok(f.issue().includes(old) && f.issue().includes(intended));
+    assert.equal(f.head(), point === 'before' ? old : intended);
+    delete f.env.STOP;
+    f.env.PROPOSED = f.check().match(/proposed=(.*)/)[1];
+    f.publish();
+    assert.notEqual(f.head(), old);
+    if (point !== 'before') assert.equal(f.head(), intended);
+    assert.equal(f.read('dispatch'), 'ci\nci\n');
+    assert.ok(f.issue().includes(f.head()));
+    assert.match(f.issue(), /ready for review/);
+    assert.ok(f.read('prs').includes(next));
+  });
+}
+
+for (const deleted of [true, false]) {
+  test('respect a closed PR with the branch ' + (deleted ? 'deleted' : 'kept'), t => {
+    const f = setup(t);
+    f.publish();
+    const [pr] = JSON.parse(f.read('prs'));
+    f.write('prs', JSON.stringify([{ ...pr, state: 'closed', merged_at: null, head: { sha: f.head() } }]));
+    if (deleted) f.git('push', 'origin', ':refs/heads/' + branch);
+    f.env.PROPOSED = f.check().match(/proposed=(.*)/)[1];
+    f.publish();
+    assert.equal(f.read('dispatch'), 'ci\n');
+    assert.equal(JSON.parse(f.read('prs'))[0].state, 'closed');
+    if (deleted) assert.equal(f.head(), '');
+    f.env.PROPOSED = '';
+    f.env.SHA = next;
+    f.publish();
+    assert.equal(JSON.parse(f.read('prs'))[0].state, 'open');
+    assert.ok(f.read('prs').includes(next));
+  });
+}
+
+test('a failed build does not count as a proposal', t => {
+  const f = setup(t);
+  f.env.FAILURE = 'build';
+  f.publish();
+  delete f.env.FAILURE;
+  f.publish();
+  assert.ok(f.read('prs').includes(target));
+});
+
+test('preserve human edits to both bodies, the PR title and the closing line', t => {
+  const f = setup(t);
+  f.publish();
+  for (const path of ['prs', 'issues']) {
+    const [item] = JSON.parse(f.read(path));
+    item.body = 'Notes above\n' + item.body.replace('Closes #7', 'Related to #7') + '\nNotes below';
+    if (path === 'prs') item.title = 'Reviewer title';
+    f.write(path, JSON.stringify([item]));
+  }
+  f.env.SHA = next;
+  f.publish();
+  for (const path of ['prs', 'issues']) {
+    const [item] = JSON.parse(f.read(path));
+    assert.ok(item.body.startsWith('Notes above\n') && item.body.endsWith('\nNotes below'));
+    assert.ok(item.body.includes(next));
+    assert.match(item.body, /Approve workflows to run/);
+    if (path === 'prs') {
+      assert.equal(item.title, 'Reviewer title');
+      assert.match(item.body, /Related to #7/);
+      assert.doesNotMatch(item.body, /Closes #7/);
+    }
+  }
+});
+
+test('leave a PR without the managed section untouched', t => {
+  const f = setup(t);
+  f.publish();
+  const [pr] = JSON.parse(f.read('prs'));
+  const edited = JSON.stringify([{ ...pr, title: 'Manual title', body: 'Manual description' }]);
+  f.write('prs', edited);
+  f.env.SHA = next;
+  f.publish();
+  assert.equal(f.read('prs'), edited);
+  assert.doesNotMatch(f.read('calls'), /pulls\/9 -X PATCH/);
+});
+
+test('an older rerun cannot roll the proposal back', t => {
+  const f = setup(t);
+  f.env.SHA = next;
+  f.publish();
+  const latest = [f.head(), f.issue(), f.read('prs'), f.read('dispatch')];
+  f.env.SHA = target;
+  f.publish();
+  assert.deepEqual([f.head(), f.issue(), f.read('prs'), f.read('dispatch')], latest);
+  assert.ok(f.read('calls').includes('/compare/' + next + '...' + target));
+});
+
+test('verify the exact commit against WA-JS main before publication', t => {
+  const f = setup(t);
+  f.env.STATUS = 'behind';
+  assert.throws(() => f.publish(), /not on WA-JS main/);
+  assert.ok(f.read('calls').includes('repos/wppconnect-team/wa-js/compare/' + target + '...main'));
+  assert.equal(f.head(), '');
+  f.env.STATUS = 'identical';
+  f.publish();
+  assert.ok(f.head());
 });

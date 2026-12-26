@@ -13,6 +13,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    cache-mode: none
     permissions:
       contents: read
     outputs:
@@ -26,7 +27,7 @@ jobs:
         || steps.tests.outcome == 'failure' && 'tests'
         || 'other' }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 v6
         with:
           persist-credentials: false
       - id: check
@@ -34,7 +35,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 -I scripts/wa-js-updates.py check
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 v6
         if: steps.check.outputs.build == 'true'
         with:
           node-version: 24
@@ -65,7 +66,7 @@ jobs:
         if: steps.check.outputs.build == 'true'
         working-directory: extension
         run: npm test
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 v4
         if: steps.check.outputs.build == 'true'
         with:
           name: wa-js-${{ github.run_attempt }}
@@ -86,13 +87,14 @@ jobs:
       (needs.build.result == 'failure' || needs.build.outputs.sha != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    cache-mode: none
     permissions:
       contents: write
       issues: write
       pull-requests: write
       actions: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 v6
         with:
           ref: main
       - name: Validate files and prepare the update for review

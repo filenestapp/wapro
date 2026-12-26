@@ -58,6 +58,11 @@ bundled WA-JS** and leaves the branch alone. The same Issue links to failed
 runs and provides a comparison link to open the pull request by hand when
 GitHub refuses automatic creation.
 
+If the pull request checks are waiting for approval, press **Approve workflows to run**.
+Closing an update without merging skips that WA-JS commit even if the branch
+is deleted. A newer commit can start a new proposal. Keep review notes outside
+the marked sections of the Issue and pull request.
+
 Review the upstream comparison and the WAPro patch. Run
 `npm run update:wa-js -- --verify` and complete the real WhatsApp Web checks
 above before merging.
