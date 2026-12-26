@@ -39,6 +39,7 @@ check 'server outside internal' 'server' server/go.mod server/migrations/a.sql s
 check 'plan definitions' 'server extension admin-portal' server/internal/services/billing_service.go
 check 'deployment templates' 'server' deployment/templates/nginx-admin-portal.conf
 check 'extension' 'extension desktop' extension/src/App.tsx
+check 'WA-JS update script' 'extension' scripts/wa-js-updates.py
 check 'campaign sending' 'extension desktop admin-portal' extension/src/services/sendCampaignMessage.ts
 check 'flow editor' 'extension desktop admin-portal' extension/src/pages/Workflows/components/FlowEditor.jsx
 check 'desktop' 'desktop' desktop/src/main.cjs

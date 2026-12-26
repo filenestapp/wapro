@@ -1,52 +1,107 @@
 name: WA-JS updates
 
-# Opens or refreshes one Issue when WA-JS has code changes that the extension does not bundle yet.
-# It never changes the bundle: CI cannot test WhatsApp Web, so a person runs the update.
-
 'on':
   schedule:
-    # Mondays, 09:00 Singapore time.
-    - cron: '0 1 * * 1'
+    # Daily at 09:00 Singapore time.
+    - cron: '0 1 * * *'
   workflow_dispatch:
-
-permissions:
-  contents: read
-  issues: write
 
 concurrency: wa-js-updates
 
 jobs:
-  check:
+  build:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      GH_TOKEN: ${{ github.token }}
-      GH_REPO: ${{ github.repository }}
-      TITLE: Update the bundled WA-JS
+    timeout-minutes: 30
+    cache-mode: none
+    permissions:
+      contents: read
+    outputs:
+      sha: ${{ steps.check.outputs.sha }}
+      proposed: ${{ steps.check.outputs.proposed }}
+      attempt: ${{ github.run_attempt }}
+      failure: >-
+        ${{ steps.update.outcome == 'failure' && (steps.update.outputs.conflict == 'true' && 'conflict' || 'build')
+        || steps.install.outcome == 'failure' && 'install'
+        || steps.types.outcome == 'failure' && 'types'
+        || steps.tests.outcome == 'failure' && 'tests'
+        || 'other' }}
     steps:
-      - uses: actions/checkout@v6
-      - name: Compare the bundled commit with WA-JS main
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 v6
+        with:
+          persist-credentials: false
+      - id: check
+        name: Resolve WA-JS main once
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/wa-js-updates.py check
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0 v6
+        if: steps.check.outputs.build == 'true'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: update
+        if: steps.check.outputs.build == 'true'
+        working-directory: extension
+        env:
+          SHA: ${{ steps.check.outputs.sha }}
+          TMPDIR: ${{ runner.temp }}
         run: |
-          set -euo pipefail
-          commit="$(jq -r .commit extension/vendor/wa-js/source.json)"
-          version="$(jq -r .version extension/vendor/wa-js/source.json)"
-          gh api "repos/wppconnect-team/wa-js/compare/$commit...main" > compare.json
-          latest="$(gh api 'repos/wppconnect-team/wa-js/releases?per_page=1' --jq '.[0].tag_name // "none"')"
-          sources="$(jq '[.files[].filename | select(startswith("src/"))] | length' compare.json)"
-          echo "Bundled: $version ($commit). Latest release: $latest. Changed source files: $sources." | tee -a "$GITHUB_STEP_SUMMARY"
-          [[ "$sources" -gt 0 ]] || exit 0
-
-          # The author and the marker limit the workflow to the Issue that it opened itself.
-          marker='<!-- wa-js-updates -->'
-          {
-            echo "$marker"
-            echo "The extension bundles WA-JS $version at \`${commit:0:10}\`. WA-JS main is $(jq .ahead_by compare.json) commits ahead and changes $sources source files. The latest release is $latest."
-            echo
-            echo "[Compare the changes](https://github.com/wppconnect-team/wa-js/compare/$commit...main). To update, run \`npm run update:wa-js\` in \`extension/\` on a task branch and follow \`extension/vendor/wa-js/README.md\`."
-          } > body.md
-          number="$(gh issue list --state open --author "app/github-actions" --limit 200 --search "in:title \"$TITLE\"" --json number,body --jq "[.[] | select(.body | startswith(\"$marker\"))][0].number // empty")"
-          if [[ -n "$number" ]]; then
-            gh issue edit "$number" --body-file body.md
-          else
-            gh issue create --title "$TITLE" --body-file body.md
+          git switch -c build-wa-js
+          if ! npm run update:wa-js -- --ref "$SHA"; then
+            if compgen -G "$TMPDIR/wapro-wa-js-*/.git/CHERRY_PICK_HEAD" >/dev/null; then
+              echo 'conflict=true' >> "$GITHUB_OUTPUT"
+            fi
+            exit 1
           fi
+      - id: install
+        if: steps.check.outputs.build == 'true'
+        working-directory: extension
+        run: npm ci
+      - id: types
+        if: steps.check.outputs.build == 'true'
+        working-directory: extension
+        run: ./node_modules/.bin/tsc --noEmit
+      - id: tests
+        if: steps.check.outputs.build == 'true'
+        working-directory: extension
+        run: npm test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2 v4
+        if: steps.check.outputs.build == 'true'
+        with:
+          name: wa-js-${{ github.run_attempt }}
+          retention-days: 1
+          if-no-files-found: error
+          path: |
+            extension/content/wapro.js
+            extension/content/wppconnect-wa.js.LICENSE.txt
+            extension/vendor/wa-js/source.json
+            extension/vendor/wa-js/wapro-changes.diff
+            extension/vendor/wa-js/LICENSE
+            extension/vendor/wa-js/THIRD-PARTY-LICENSES
+
+  publish:
+    needs: build
+    if: >-
+      ${{ !cancelled() && github.ref == 'refs/heads/main' &&
+      (needs.build.result == 'failure' || needs.build.outputs.sha != '') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    cache-mode: none
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+      actions: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0 v6
+        with:
+          ref: main
+      - name: Validate files and prepare the update for review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ needs.build.outputs.sha }}
+          PROPOSED: ${{ needs.build.outputs.proposed }}
+          BUILD_ATTEMPT: ${{ needs.build.outputs.attempt }}
+          FAILURE: ${{ needs.build.result == 'failure' && (needs.build.outputs.failure || 'other') || '' }}
+        run: python3 -I scripts/wa-js-updates.py publish
